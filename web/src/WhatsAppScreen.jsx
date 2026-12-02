@@ -310,7 +310,7 @@ export default function WhatsAppScreen({ session, config, api, onSubmit, onBack,
       attempt.finish();
     }, { config_id: config.meta_signup_configuration_id, response_type: "code",
       override_default_response_type: true,
-      extras: { setup: {}, version: "v4", sessionInfoVersion: "3",
+      extras: { setup: connection?.setup || {}, version: "v4", sessionInfoVersion: "3",
         ...(config.whatsapp_mode === "coexistence" ? { featureType: "whatsapp_business_app_onboarding" } : {}) } });
   }
 

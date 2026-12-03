@@ -123,7 +123,11 @@ class PostgresWhatsAppConnections:
 
     async def initialize(self) -> None:
         await self.pool.execute(WHATSAPP_SCHEMA)
+        from app.public_business import SCHEMA
+
+        await self.pool.execute(SCHEMA)
         from app.media_archive import SCHEMA
+
         await self.pool.execute(SCHEMA)
 
     @asynccontextmanager
@@ -183,6 +187,29 @@ class PostgresWhatsAppConnections:
             )
             if not completed:
                 raise ValueError("Provisioning job no longer exists")
+            page = await sql.fetchrow(
+                "SELECT p.session_id,p.queue_id FROM public_business_pages p "
+                "JOIN whatsapp_connections c USING(session_id) WHERE c.connection_id=$1 "
+                "AND NOT p.disabled FOR UPDATE OF p",
+                connection_id,
+            )
+            if page and page["queue_id"] is None:
+                import json
+
+                from pgqueuer import AsyncpgDriver, Queries
+
+                from app.public_business import ENTRYPOINT
+
+                queue_id = (
+                    await Queries(AsyncpgDriver(sql)).enqueue(
+                        ENTRYPOINT, json.dumps({"session_id": str(page["session_id"])}).encode()
+                    )
+                )[0]
+                await sql.execute(
+                    "UPDATE public_business_pages SET queue_id=$2 WHERE session_id=$1",
+                    page["session_id"],
+                    queue_id,
+                )
 
     async def for_tenant(self, tenant_id: str) -> WhatsAppConnection | None:
         row = await self.pool.fetchrow(

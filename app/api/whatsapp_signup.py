@@ -87,6 +87,18 @@ def meta_redirect_uri():
     return get_settings().web_public_base_url.rstrip("/") + "/api/onboarding/whatsapp/callback"
 
 
+async def prefill(request, session_id):
+    pages = getattr(request.app.state.container, "public_business", None)
+    session = await request.app.state.container.onboarding_sessions.get_session(session_id)
+    if not session:
+        return {}
+    if pages:
+        return await pages.setup(session)
+    from app.business_prefill import business_setup
+
+    return business_setup(session)
+
+
 @router.post("/sessions/{session_id}/whatsapp/redirect/start")
 async def redirect_start(request: Request, session_id: UUID):
     service_for(request)
@@ -96,7 +108,11 @@ async def redirect_start(request: Request, session_id: UUID):
         attempt = await service.start(session_id, browser, redirect_uri=meta_redirect_uri())
     except WhatsAppSignupError as error:
         raise HTTPException(409, str(error)) from None
-    extras = {"setup": {}, "version": "v4", "sessionInfoVersion": "3"}
+    extras = {
+        "setup": await prefill(request, session_id),
+        "version": "v4",
+        "sessionInfoVersion": "3",
+    }
     if settings.onboarding_whatsapp_mode == "coexistence":
         extras["featureType"] = "whatsapp_business_app_onboarding"
     query = urlencode(
@@ -260,7 +276,10 @@ def connection_status(result):
 @router.get("/sessions/{session_id}/whatsapp/status")
 async def status(request: Request, session_id: UUID):
     service, _ = await authorize_browser(request, session_id)
-    return connection_status(await service.repository.for_session(session_id))
+    return {
+        **connection_status(await service.repository.for_session(session_id)),
+        "setup": await prefill(request, session_id),
+    }
 
 
 @router.get("/sessions/{session_id}/provisioning")

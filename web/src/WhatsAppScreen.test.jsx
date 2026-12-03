@@ -30,12 +30,12 @@ test("redirect preparation does not load the SDK or start authorization", async 
   expect(api.mock.calls.filter(([path]) => path.endsWith("/redirect/start"))).toHaveLength(2);
 });
 
-function setup(mode = "coexistence") {
+function setup(mode = "coexistence", prefill = {}) {
   let callback;
   window.FB = { init: vi.fn(), login: vi.fn((fn) => { callback = fn; }) };
   const api = vi.fn(async (path) => {
     if (path.endsWith("/cancel")) return { locked: false };
-    if (path.endsWith("/status")) return { status: "not_connected" };
+    if (path.endsWith("/status")) return { status: "not_connected", setup: prefill };
     if (path.endsWith("/archive")) return { import_enabled: false, available: true, locked: false };
     if (path.endsWith("/start")) return { attempt_id: "attempt", state: "browser-state" };
     if (path.endsWith("/complete")) return { status: "connected", display_number: "+254700000001" };
@@ -47,6 +47,17 @@ function setup(mode = "coexistence") {
     api={api} onSubmit={submit} onBack={vi.fn()} busy={false} />);
   return { api, submit, authorize: () => callback({ authResponse: { code: "one-time-code" } }) };
 }
+
+test("uses server-confirmed business prefill without changing signup options", async () => {
+  const prefill = { business: { name: "Bakery", website: "https://ristoh.co.ke/business/bakery-123" } };
+  setup("coexistence", prefill);
+  await prepareMeta();
+  await userEvent.click(screen.getByRole("button", { name: "Connect WhatsApp" }));
+  expect(window.FB.login.mock.calls[0][1].extras).toEqual({
+    setup: prefill, version: "v4", sessionInfoVersion: "3",
+    featureType: "whatsapp_business_app_onboarding",
+  });
+});
 
 test("Learn more starts collapsed and toggles without starting signup", async () => {
   const { api } = setup("cloud_api");

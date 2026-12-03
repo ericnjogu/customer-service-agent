@@ -188,6 +188,7 @@ class Container:
     whatsapp_connections: object | None = None
     whatsapp_signup: object | None = None
     media_archive: object | None = None
+    public_business: object | None = None
     credential_http_clients: tuple = ()
 
     async def close(self) -> None:
@@ -322,6 +323,7 @@ async def create_container(settings: Settings) -> Container:
     whatsapp_connections = None
     whatsapp_signup = None
     media_archive = None
+    public_business = None
     credential_http_clients = ()
     vault_credentials = None
     if database:
@@ -371,7 +373,8 @@ async def create_container(settings: Settings) -> Container:
                 version=settings.meta_graph_api_version,
                 webhook_url=(
                     f"{settings.public_webhook_api_url}/webhooks/whatsapp"
-                    if settings.public_webhook_api_url else None
+                    if settings.public_webhook_api_url
+                    else None
                 ),
                 webhook_verify_token=settings.meta_webhook_verification_token,
             ),
@@ -400,6 +403,24 @@ async def create_container(settings: Settings) -> Container:
             )
         media_archive = MediaArchive(database.pool, vault_credentials, google, settings, meta_http)
         await media_archive.initialize()
+        from datetime import timedelta
+        from functools import partial
+
+        from pgqueuer import DatabaseRetryEntrypointExecutor
+
+        from app.public_business import ENTRYPOINT, PublicBusinessPages
+
+        public_business = PublicBusinessPages(
+            database.pool, vault_credentials, whatsapp_signup.meta, settings.web_public_base_url
+        )
+        media_archive.manager.entrypoint(
+            ENTRYPOINT,
+            concurrency_limit=1,
+            on_failure="hold",
+            executor_factory=partial(
+                DatabaseRetryEntrypointExecutor, max_attempts=4, initial_delay=timedelta(seconds=5)
+            ),
+        )(public_business.process)
     await retrieval.initialize()
 
     logger.info(f"answer provider '{settings.answer_provider}'")
@@ -607,5 +628,6 @@ async def create_container(settings: Settings) -> Container:
         whatsapp_connections=whatsapp_connections,
         whatsapp_signup=whatsapp_signup,
         media_archive=media_archive,
+        public_business=public_business,
         credential_http_clients=credential_http_clients,
     )

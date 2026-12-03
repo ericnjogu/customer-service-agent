@@ -7,6 +7,10 @@ export default defineConfig({
     port: 8080,
     strictPort: true,
     proxy: {
+      "/business": {
+        target: process.env.AGENT_E2E_API_URL || "http://localhost:8000",
+        changeOrigin: true,
+      },
       "/api": {
         target: process.env.AGENT_E2E_API_URL || "http://localhost:8000",
         changeOrigin: true,

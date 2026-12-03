@@ -173,3 +173,47 @@ a ten-minute expiry, five attempts, and a 60-second resend cooldown. Resending
 invalidates the earlier challenge. Successful recovery replaces the session's
 authorized-browser token, so the previously authorized browser must reverify
 before further protected operations. Cookies are Secure when the public URL is HTTPS.
+
+## Business prefill and public fallback page
+
+Both Meta launch paths prefill the saved organization's name (Meta's 75-character
+limit), business email and website. The administrator's personal email is not used.
+Country is omitted because the current profile has only free-text location fields.
+Website selection is: organization website, first valid saved social/contact URL,
+then `<WEB_PUBLIC_BASE_URL>/business/<reserved-slug>`. Meta applies this information
+when the customer creates a new business portfolio; an existing portfolio retains
+its own details. Customers can edit the prefilled information.
+
+A fallback slug is reserved per verified onboarding session and stays stable across
+retries and organization renames. It is an organization-page identifier, not the
+later tenant slug. The public page shows the supplied name and summary as escaped
+text, without account email, credentials or session identifiers. Unknown or disabled
+slugs return 404. Do not put confidential information in the business summary.
+
+Successful WhatsApp provisioning atomically enqueues `public_business_short_link`
+in PgQueuer. The worker reads credentials from OpenBao, lists QR-code short links
+for that connection's phone-number ID, and creates one if no valid link exists.
+This is an API-managed link; it is not guaranteed to equal the Business App's
+previous short link. The worker retries transient failures through PgQueuer and
+holds exhausted jobs. The interim page remains available on failures. Requeue a
+held job with `Queries.requeue_jobs([queue_id])`; its ID is stored in
+`public_business_pages.queue_id`. Already stored links are not recreated on retries.
+The public route redirects with HTTP 302 and no-store only while the associated
+connection is active. Destinations are restricted to WhatsApp hosts, never supplied
+by URL query parameters. Set `public_business_pages.disabled=true` to withdraw a page.
+
+### App/proxy routing
+
+The page is served by the application and proxied at `/business/` by the Helm web
+container and Vite. Its public origin comes from `WEB_PUBLIC_BASE_URL`, so production
+uses `https://css.ristoh.co.ke/business/<slug>` and local/ngrok deployments use their
+own public origin. No changes to the main Sites website are required.
+
+The Meta business portfolio retains this stable URL. The documented Business update
+API does not expose a writable website parameter; no unsupported portfolio mutation
+is attempted. Once the short link is stored, the app URL redirects to it. This is
+separate from the WhatsApp phone profile's websites field.
+
+Verify a reserved URL returns 200 before signup, 302 after successful provisioning
+and link retrieval, and 404 for an unknown slug. Meta's acceptance requires a real
+signup check; automated tests do not establish website-review acceptance.

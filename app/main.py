@@ -32,6 +32,7 @@ from app.observability import (
     set_tenant_trace_attributes,
     shutdown_tracing,
 )
+from app.public_business import router as public_business_router
 
 logger = logging.getLogger(__name__)
 ERROR_ID_HEADER = "X-Error-Id"
@@ -133,6 +134,8 @@ app.include_router(tenants_router)
 app.include_router(whatsapp_signup_router)
 app.include_router(media_archive_router)
 app.include_router(browser_recovery_router)
+
+app.include_router(public_business_router)
 
 
 @app.exception_handler(HTTPException)

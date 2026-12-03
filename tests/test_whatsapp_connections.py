@@ -317,7 +317,12 @@ async def test_redirect_browser_binding_replay_and_callback(connections, monkeyp
     monkeypatch.setattr(api, "get_settings", lambda: settings)
     app = FastAPI()
     app.include_router(api.router)
-    app.state.container = SimpleNamespace(whatsapp_signup=service)
+    from unittest.mock import AsyncMock
+
+    app.state.container = SimpleNamespace(
+        whatsapp_signup=service,
+        onboarding_sessions=SimpleNamespace(get_session=AsyncMock(return_value=None)),
+    )
     base = f"/onboarding/sessions/{session}/whatsapp/redirect"
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
@@ -341,7 +346,8 @@ async def test_redirect_browser_binding_replay_and_callback(connections, monkeyp
         # and completion must still work, without relaxing browser/replay checks.
         await connections.pool.execute(
             "UPDATE whatsapp_signup_attempts SET created_at=created_at-interval '15 minutes', "
-            "expires_at=expires_at-interval '15 minutes' WHERE attempt_id=$1", attempt_id
+            "expires_at=expires_at-interval '15 minutes' WHERE attempt_id=$1",
+            attempt_id,
         )
         client.cookies.clear()
         callback = await client.get(
@@ -552,10 +558,13 @@ async def test_duplicate_webhook_claim_is_atomic_and_inactive_is_not_replayed(co
     assert not await connections.claim_message("456", "789", "inactive", active=True)
 
 
-@pytest.mark.parametrize("customer,from_key,to_key", [
-    ("254700000001", "from", "to"),
-    ("NL.Abc123", "from_user_id", "to_user_id"),
-])
+@pytest.mark.parametrize(
+    "customer,from_key,to_key",
+    [
+        ("254700000001", "from", "to"),
+        ("NL.Abc123", "from_user_id", "to_user_id"),
+    ],
+)
 async def test_history_before_activation_and_echo_pause_are_idempotent(
     connections, customer, from_key, to_key
 ):
@@ -651,16 +660,82 @@ async def test_attempt_timeout_persisted_and_not_retroactive(connections, minute
     attempt = await service.start(session, browser)
     duration = await connections.pool.fetchval(
         "SELECT extract(epoch FROM expires_at-created_at) FROM whatsapp_signup_attempts "
-        "WHERE attempt_id=$1", attempt["attempt_id"]
+        "WHERE attempt_id=$1",
+        attempt["attempt_id"],
     )
     assert float(duration) == minutes * 60
     await connections.pool.execute(
         "UPDATE whatsapp_signup_attempts SET expires_at=now()-interval '1 second' "
-        "WHERE attempt_id=$1", attempt["attempt_id"]
+        "WHERE attempt_id=$1",
+        attempt["attempt_id"],
     )
     service.attempt_ttl_minutes = 120
     with pytest.raises(WhatsAppSignupError, match="signup_attempt_invalid_or_used"):
         await service.complete(
-            session, browser, attempt_id=attempt["attempt_id"], state=attempt["state"],
-            code=SecretStr("code"), waba_id="456", phone_number_id="789",
+            session,
+            browser,
+            attempt_id=attempt["attempt_id"],
+            state=attempt["state"],
+            code=SecretStr("code"),
+            waba_id="456",
+            phone_number_id="789",
         )
+
+
+async def test_public_page_reservation_activation_and_short_link_retry(connections):
+    import json
+    from unittest.mock import AsyncMock
+
+    from pgqueuer import AsyncpgDriver, Queries
+
+    from app.public_business import PublicBusinessPages
+
+    service, session_id, browser, _ = await setup(connections)
+    connection = await complete(service, session_id, browser)
+    profile = SimpleNamespace(business_name="Test Bakery", business_email="", website_url=None)
+    session = SimpleNamespace(
+        session_id=session_id,
+        business_profile=profile,
+        website_url=None,
+        contact_info=[],
+        business_summary="Fresh bread",
+    )
+    meta = SimpleNamespace(_request=AsyncMock(return_value={"data": []}))
+    vault = SimpleNamespace(
+        read=AsyncMock(return_value=SimpleNamespace(access_token=SecretStr("test")))
+    )
+    pages = PublicBusinessPages(connections.pool, vault, meta, "https://css.ristoh.co.ke")
+    first = await pages.setup(session)
+    assert first == await pages.setup(session)
+    assert first["business"]["website"].startswith("https://css.ristoh.co.ke/business/test-bakery-")
+    async with connections.pool.acquire() as sql:
+        await Queries(AsyncpgDriver(sql)).install()
+    job = uuid4()
+    await connections.pool.execute("INSERT INTO tenants VALUES('tenant')")
+    await connections.pool.execute(
+        "UPDATE onboarding_sessions SET submitted_job_id=$2 WHERE session_id=$1", session_id, job
+    )
+    await connections.pool.execute("INSERT INTO onboarding_jobs(job_id) VALUES($1)", job)
+    await connections.activate(connection.connection_id, job, "tenant", "bakery")
+    await connections.activate(connection.connection_id, job, "tenant", "bakery")
+    assert (
+        await connections.pool.fetchval(
+            "SELECT count(*) FROM pgqueuer WHERE entrypoint='public_business_short_link'"
+        )
+        == 1
+    )
+    payload = SimpleNamespace(payload=json.dumps({"session_id": str(session_id)}).encode())
+    meta._request.side_effect = RuntimeError("provider_unavailable")
+    with pytest.raises(RuntimeError, match="provider_unavailable"):
+        await pages.process(payload)
+    assert await connections.pool.fetchval("SELECT destination FROM public_business_pages") is None
+    meta._request.side_effect = None
+    meta._request.return_value = {"data": [{"deep_link_url": "https://wa.me/message/ABC123"}]}
+    await pages.process(payload)
+    assert (
+        await connections.pool.fetchval("SELECT destination FROM public_business_pages")
+        == "https://wa.me/message/ABC123"
+    )
+    meta._request.reset_mock()
+    await pages.process(payload)
+    meta._request.assert_not_awaited()

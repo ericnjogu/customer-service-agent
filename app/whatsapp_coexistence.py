@@ -202,6 +202,30 @@ async def import_pending(sql, connection_id, tenant_id):
             connection_id,
             row["message_id"],
         )
+    # Also reconcile previously staged pauses after activation, and duplicate echoes.
+    # Lock conversations before reading the old state so retries emit one audit event.
+    paused = await sql.fetch(
+        "SELECT c.id,c.state FROM conversations c "
+        "JOIN whatsapp_paused_chats p ON p.chat_id=c.external_chat_id "
+        "JOIN whatsapp_connections w ON w.connection_id=p.connection_id "
+        "WHERE p.connection_id=$1 AND w.tenant_id=$2 AND c.tenant_id=$2 "
+        "AND c.channel='whatsapp' AND c.state<>'HUMAN_ACTIVE' "
+        "ORDER BY c.id FOR UPDATE OF c",
+        connection_id,
+        tenant_id,
+    )
+    for conversation in paused:
+        await sql.execute(
+            "UPDATE conversations SET state='HUMAN_ACTIVE',updated_at=now() WHERE id=$1",
+            conversation["id"],
+        )
+        await sql.execute(
+            "INSERT INTO conversation_state_events"
+            "(conversation_id,previous_state,new_state,reason) "
+            "VALUES($1,$2,'HUMAN_ACTIVE','WhatsApp Business app human reply')",
+            conversation["id"],
+            conversation["state"],
+        )
     if await sql.fetchval("SELECT to_regclass('message_attachments')"):
         from app.media_archive import link_attachments
 

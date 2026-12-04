@@ -217,3 +217,38 @@ separate from the WhatsApp phone profile's websites field.
 Verify a reserved URL returns 200 before signup, 302 after successful provisioning
 and link retrieval, and 404 for an unknown slug. Meta's acceptance requires a real
 signup check; automated tests do not establish website-review acceptance.
+
+### Human takeover state
+
+A live WhatsApp Business app reply is stored as an `AGENT` message. When
+`pause_on_human_reply` is enabled, `whatsapp_paused_chats` stores the pause as a
+row keyed by `(connection_id, chat_id)`. The same transaction sets the matching
+WhatsApp conversation to `HUMAN_ACTIVE` and records its previous state in
+`conversation_state_events`. Duplicate echoes do not duplicate the transition.
+Pauses staged before tenant provisioning are applied when those messages are
+attached to the tenant. Historical messages alone do not initiate a takeover.
+There is no automatic resume. Previously paused conversations are reconciled on
+the next coexistence import for their connection; this change does not perform
+a database-wide backfill.
+
+### Bot reply prefix
+
+Automated WhatsApp replies start with `🤖 Ristoh AI:` followed by a newline.
+The explicit `tenants.bot_response_prefix` column stores the tenant override;
+startup adds it idempotently for existing databases. Prefixes must be non-empty,
+single-line text of at most 80 characters. Formatting happens only when sending:
+stored answers, issue processing, imported messages and human replies are unchanged.
+
+For an operator-managed change:
+
+```sql
+UPDATE tenants
+SET bot_response_prefix = '🤖 Your organization AI:', updated_at = now()
+WHERE tenant_id = '<tenant-id>';
+```
+
+A direct SQL update does not invalidate cached tenant configuration. With Redis,
+wait for the configured tenant-cache TTL or invalidate that tenant's cache entry;
+with the in-process memory cache, restart the application. The future authenticated
+dashboard settings API must update this column and refresh/invalidate the tenant
+cache. No dashboard or new public settings endpoint is added by this change.

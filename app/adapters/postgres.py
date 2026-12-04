@@ -615,6 +615,9 @@ class PostgresTenantConfigRepository:
             SELECT
                 tenant_configs.tenant_id,
                 tenant_configs.selected_plan,
+                COALESCE((SELECT bot_response_prefix FROM tenants
+                    WHERE tenants.tenant_id=tenant_configs.tenant_id),
+                    '🤖 Ristoh AI:') AS bot_response_prefix,
                 COALESCE(
                     array_agg(
                         tenant_enabled_features.feature_key
@@ -1901,6 +1904,12 @@ CREATE TABLE IF NOT EXISTS tenants (
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS bot_response_prefix text NOT NULL
+    DEFAULT '🤖 Ristoh AI:'
+    CHECK (char_length(btrim(bot_response_prefix)) BETWEEN 1 AND 80
+        AND bot_response_prefix = btrim(bot_response_prefix)
+        AND bot_response_prefix !~ E'[\\r\\n\u2028\u2029]');
 
 CREATE TABLE IF NOT EXISTS tenant_configs (
     tenant_id text PRIMARY KEY,

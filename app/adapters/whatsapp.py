@@ -190,8 +190,11 @@ class KubernetesSecretWhatsAppCredentialResolver:
 
 
 class TenantAwareWhatsAppSender:
-    def __init__(self, credentials: WhatsAppCredentialResolver) -> None:
+    def __init__(
+        self, credentials: WhatsAppCredentialResolver, tenant_configs: TenantConfigRepository
+    ) -> None:
         self.credentials = credentials
+        self.tenant_configs = tenant_configs
 
     async def send_message(
         self,
@@ -209,7 +212,8 @@ class TenantAwareWhatsAppSender:
             credentials.phone_number_id,
             credentials.graph_api_version,
         )
-        await client.send_message(to, text)
+        config = await self.tenant_configs.get(tenant_id)
+        await client.send_message(to, f"{config.bot_response_prefix}\n{text}")
 
 
 def whatsapp_update_to_incoming_messages(update: dict) -> list[IncomingMessage]:

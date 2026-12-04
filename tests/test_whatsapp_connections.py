@@ -135,7 +135,10 @@ async def connections():
         await pool.execute(
             "CREATE TABLE conversations(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), "
             "tenant_id text,channel text,external_chat_id text,external_user_id text, "
+            "state text NOT NULL DEFAULT 'BOT_ACTIVE',updated_at timestamptz, "
             "UNIQUE(tenant_id,channel,external_chat_id)); "
+            "CREATE TABLE conversation_state_events(conversation_id uuid,previous_state text, "
+            "new_state text,reason text); "
             "CREATE TABLE messages(id uuid PRIMARY KEY DEFAULT "
             "gen_random_uuid(),tenant_id text,conversation_id uuid,event_id text, "
             "sender_type text,body text,created_at timestamptz,UNIQUE(tenant_id,event_id))"
@@ -607,6 +610,7 @@ async def test_history_before_activation_and_echo_pause_are_idempotent(
     await connections.pool.execute("INSERT INTO onboarding_jobs(job_id) VALUES($1)", job)
     await connections.activate(result.connection_id, job, "tenant", "bakery")
     assert await connections.pool.fetchval("SELECT count(*) FROM messages") == 1
+    assert await connections.pool.fetchval("SELECT state FROM conversations") == "BOT_ACTIVE"
     assert not await connections.claim_message("456", "789", "whatsapp:old-message", active=True)
     echo = {
         "message_echoes": [
@@ -620,11 +624,29 @@ async def test_history_before_activation_and_echo_pause_are_idempotent(
             }
         ]
     }
+    # A failed audit write must roll back the message, pause and state together.
+    await connections.pool.execute(
+        "ALTER TABLE conversation_state_events ADD CONSTRAINT reject_handoff "
+        "CHECK(new_state<>'HUMAN_ACTIVE')"
+    )
+    with pytest.raises(asyncpg.CheckViolationError):
+        await handle_coexistence(connections, "456", "789", "smb_message_echoes", echo)
+    assert not await connections.is_paused("456", "789", customer)
+    assert await connections.pool.fetchval("SELECT state FROM conversations") == "BOT_ACTIVE"
+    assert await connections.pool.fetchval("SELECT count(*) FROM messages") == 1
+    await connections.pool.execute(
+        "ALTER TABLE conversation_state_events DROP CONSTRAINT reject_handoff"
+    )
     await handle_coexistence(connections, "456", "789", "smb_message_echoes", echo)
     await handle_coexistence(connections, "456", "789", "smb_message_echoes", echo)
     assert await connections.is_paused("456", "789", customer)
     assert not await connections.is_paused("456", "789", "254700000003")
     assert await connections.pool.fetchval("SELECT count(*) FROM messages") == 2
+    assert await connections.pool.fetchval("SELECT state FROM conversations") == "HUMAN_ACTIVE"
+    events = await connections.pool.fetch("SELECT * FROM conversation_state_events")
+    assert len(events) == 1
+    assert events[0]["previous_state"] == "BOT_ACTIVE"
+    assert events[0]["new_state"] == "HUMAN_ACTIVE"
     await connections.pool.execute(
         "UPDATE whatsapp_connections SET pause_on_human_reply=false WHERE connection_id=$1",
         result.connection_id,
@@ -633,6 +655,13 @@ async def test_history_before_activation_and_echo_pause_are_idempotent(
     await handle_coexistence(connections, "456", "789", "smb_message_echoes", echo)
     assert not await connections.is_paused("456", "789", "254700000003")
     assert await connections.is_paused("456", "789", customer)
+    assert (
+        await connections.pool.fetchval(
+            "SELECT state FROM conversations WHERE external_chat_id='254700000003'"
+        )
+        == "BOT_ACTIVE"
+    )
+    assert await connections.pool.fetchval("SELECT count(*) FROM conversation_state_events") == 1
 
 
 async def test_new_attempt_invalidates_old_and_expired_attempts_fail(connections):
@@ -739,3 +768,43 @@ async def test_public_page_reservation_activation_and_short_link_retry(connectio
     meta._request.reset_mock()
     await pages.process(payload)
     meta._request.assert_not_awaited()
+
+
+async def test_staged_human_pause_applies_at_activation_without_affecting_other_tenants(
+    connections,
+):
+    from app.whatsapp_coexistence import handle_coexistence
+
+    service, session, browser, _ = await setup(connections)
+    result = await complete(service, session, browser)
+    echo = {
+        "message_echoes": [
+            {
+                "id": "staged-human",
+                "to": "254700000001",
+                "timestamp": "1700000000",
+                "type": "text",
+                "text": {"body": "I can help"},
+            }
+        ]
+    }
+    await handle_coexistence(connections, "456", "789", "smb_message_echoes", echo)
+    assert await connections.pool.fetchval("SELECT count(*) FROM conversations") == 0
+    await connections.pool.execute(
+        "INSERT INTO conversations(tenant_id,channel,external_chat_id,external_user_id) "
+        "VALUES('other','whatsapp','254700000001','254700000001')"
+    )
+    job = uuid4()
+    await connections.pool.execute("INSERT INTO tenants VALUES('tenant')")
+    await connections.pool.execute(
+        "UPDATE onboarding_sessions SET submitted_job_id=$2 WHERE session_id=$1", session, job
+    )
+    await connections.pool.execute("INSERT INTO onboarding_jobs(job_id) VALUES($1)", job)
+    await connections.activate(result.connection_id, job, "tenant", "bakery")
+    states = {
+        r["tenant_id"]: r["state"]
+        for r in await connections.pool.fetch("SELECT tenant_id,state FROM conversations")
+    }
+    assert states == {"tenant": "HUMAN_ACTIVE", "other": "BOT_ACTIVE"}
+    await connections.activate(result.connection_id, job, "tenant", "bakery")
+    assert await connections.pool.fetchval("SELECT count(*) FROM conversation_state_events") == 1

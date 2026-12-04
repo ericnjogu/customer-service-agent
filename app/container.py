@@ -602,7 +602,7 @@ async def create_container(settings: Settings) -> Container:
             vault_credentials,
             settings.meta_graph_api_version,
         )
-    whatsapp_sender = TenantAwareWhatsAppSender(whatsapp_credentials)
+    whatsapp_sender = TenantAwareWhatsAppSender(whatsapp_credentials, tenant_configs)
     onboarding_jobs.whatsapp_connections = whatsapp_connections
     onboarding_sessions.whatsapp_connections = whatsapp_connections
     return Container(

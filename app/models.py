@@ -147,6 +147,15 @@ class TenantCreateRequest(BaseModel):
 
 
 class TenantConfig(BaseModel):
+    bot_response_prefix: str = Field(default="🤖 Ristoh AI:", min_length=1, max_length=80)
+
+    @field_validator("bot_response_prefix", mode="before")
+    @classmethod
+    def validate_bot_response_prefix(cls, value):
+        if not isinstance(value, str) or any(c in value for c in "\r\n\u2028\u2029"):
+            raise ValueError("Bot response prefix must be a single line")
+        return value.strip()
+
     tenant_id: str = Field(min_length=1)
     selected_plan: TenantPlan = DEFAULT_TENANT_PLAN
     enabled_features: list[TenantFeature] = Field(default_factory=list)
@@ -445,6 +454,7 @@ class OnboardingSessionUpdate(BaseModel):
     @classmethod
     def remove_template_guidance(cls, value: str | None) -> str | None:
         from app.business_information import clean_business_summary
+
         return clean_business_summary(value) if isinstance(value, str) else value
 
 

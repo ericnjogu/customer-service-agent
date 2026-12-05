@@ -725,6 +725,8 @@ async def test_public_page_reservation_activation_and_short_link_retry(connectio
     session = SimpleNamespace(
         session_id=session_id,
         business_profile=profile,
+        username_email_verified=True,
+        admin=SimpleNamespace(username_email="owner@example.com"),
         website_url=None,
         contact_info=[],
         business_summary="Fresh bread",

@@ -12,6 +12,8 @@ from app.public_business import PublicBusinessPages, router, whatsapp_link
 def session(website=None, contacts=()):
     return SimpleNamespace(
         session_id="test",
+        username_email_verified=True,
+        admin=SimpleNamespace(username_email="owner@example.com"),
         website_url=None,
         business_summary="<script>private()</script>",
         business_profile=SimpleNamespace(
@@ -39,7 +41,7 @@ def test_url_validation(value, expected):
     assert public_website(value) == expected
 
 
-def test_website_social_fallback_and_no_personal_fields():
+def test_website_social_fallback_and_verified_admin_email():
     s = session(
         "example.com", [SimpleNamespace(kind="instagram", url="https://instagram.com/bakery")]
     )
@@ -51,7 +53,10 @@ def test_website_social_fallback_and_no_personal_fields():
     assert business_setup(s, fallback_url="https://ristoh.co.ke/business/bakery")["business"][
         "website"
     ].endswith("/bakery")
+    assert business_setup(s)["business"]["email"] == "owner@example.com"
     s.business_profile.business_email = ""
+    assert business_setup(s)["business"]["email"] == "owner@example.com"
+    s.username_email_verified = False
     assert "email" not in business_setup(s)["business"]
     assert "address" not in business_setup(s)["business"]
     s.business_profile = None
@@ -143,6 +148,7 @@ async def test_redirect_uses_only_authorized_session_prefill(monkeypatch):
 
     extras = json.loads(parse_qs(urlsplit(response.json()["authorization_url"]).query)["extras"][0])
     assert extras["setup"]["business"]["website"] == "https://example.com/"
+    assert extras["setup"]["business"]["email"] == "owner@example.com"
     assert extras["featureType"] == "whatsapp_business_app_onboarding"
     assert extras["version"] == "v4"
     sessions.get_session.assert_awaited_once_with(session_id)

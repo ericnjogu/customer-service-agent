@@ -177,7 +177,8 @@ before further protected operations. Cookies are Secure when the public URL is H
 ## Business prefill and public fallback page
 
 Both Meta launch paths prefill the saved organization's name (Meta's 75-character
-limit), business email and website. The administrator's personal email is not used.
+limit), verified administrator account email and website. The business-profile
+email is not used; an unverified administrator email is omitted.
 Country is omitted because the current profile has only free-text location fields.
 Website selection is: organization website, first valid saved social/contact URL,
 then `<WEB_PUBLIC_BASE_URL>/business/<reserved-slug>`. Meta applies this information

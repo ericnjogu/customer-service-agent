@@ -52,8 +52,8 @@ def business_setup(session, *, fallback_url: str | None = None) -> dict:
     business = {}
     if profile.business_name.strip():
         business["name"] = profile.business_name.strip()[:75]
-    if profile.business_email.strip():
-        business["email"] = profile.business_email.strip()
+    if session.username_email_verified:
+        business["email"] = str(session.admin.username_email)
     website = public_website(
         str(profile.website_url) if profile.website_url else session.website_url
     )
@@ -70,5 +70,5 @@ def business_setup(session, *, fallback_url: str | None = None) -> dict:
     website = website or public_website(fallback_url)
     if website:
         business["website"] = website
-    # Location is free text today; never invent a country or use the admin's identity.
+    # Location is free text today; never invent a country.
     return {"business": business} if business else {}

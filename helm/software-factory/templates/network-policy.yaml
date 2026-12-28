@@ -1,0 +1,15 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openhands-runtime
+spec:
+  podSelector:
+    matchLabels: {app: openhands-runtime}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: factory-coordinator}
+      ports: [{protocol: TCP, port: 8000}]
+  egress:
+{{ include "factory.publicHTTPS" . | indent 4 }}

@@ -1,0 +1,6 @@
+# Apply after values-launcher.yaml. Canvas runs on the operator's machine.
+ui:
+  enabled: false
+coordinator:
+  manageBundle: true
+  bundle: factory-bundle-gitops

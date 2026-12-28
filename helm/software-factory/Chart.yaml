@@ -1,0 +1,6 @@
+apiVersion: v2
+name: software-factory
+description: Isolated OpenHands runtime for the software factory
+type: application
+version: 0.1.0
+appVersion: "1.67.0"

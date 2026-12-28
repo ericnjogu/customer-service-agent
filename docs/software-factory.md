@@ -1,0 +1,445 @@
+# Software factory
+
+## Execution contract
+
+The pilot uses open-source OpenHands with OpenRouter inference. Jira SCRUM is
+the task and human-handoff interface. Only issues explicitly moved to **Ready
+for agent** are eligible. One issue runs at a time. The coordinator owns tracker
+updates and GitHub publishing; model-controlled workers do not receive those
+credentials. Human approval and merging remain mandatory. The existing
+merge-triggered production pipeline remains authoritative.
+
+The inference key has a provider-enforced USD 5 daily limit. Budget exhaustion
+must pause work rather than retry continually. The management key is for key
+administration only and must never be mounted in a worker. OpenHands run budgets
+are additional estimates, not a replacement for the provider limit.
+
+Cluster planning uses Claude Haiku 4.5 on OpenRouter and a tool-free remote
+OpenHands conversation. The independent Codex container uses its own ChatGPT
+device login and receives the proposal and source excerpts via loopback.
+No worker has a Kubernetes token. The supervised workstation pilot resolves the same profiles unless given an explicit comparison model.
+The following local review command remains available for supervised use.
+
+```bash
+codex login status
+factory/.venv/bin/python factory/run_stage.py architecture_review brief.md \
+  --conversation-id "$(uuidgen)"
+```
+
+Use a trusted checkout. The CLI runs read-only with approvals disabled, without
+user config, memory, web search or nested agents. Read-only still permits file
+reads. Use a clean checkout without local secrets for untrusted tasks.
+The UUID correlates the report. Codex sessions are ephemeral.
+Capture stdout as JSON. Exit 0 means the review approved, 3 requires changes
+or human input, and 2 pauses on CLI, login, quota or report errors. There is
+no automatic paid fallback. Resolve the cause and rerun with a fresh ID.
+The stage command does not schedule work, retry, or automatically post to Jira.
+
+## Skills
+
+Vendored skills live in `.agents/skills`. `provenance.json` records upstream
+revisions, license and adaptations. Update them through reviewed changes rather
+than downloading latest instructions at runtime.
+
+| Stage | Skill |
+| --- | --- |
+| Triage | `triage` |
+| Planning | `planning-and-task-breakdown` |
+| Coding | `incremental-implementation` |
+| Architecture and code review | `code-review-and-quality` |
+| Browser QA | `browser-testing-with-devtools` |
+
+Required questions become a Jira needs-input handoff. Agents must not wait for
+interactive terminal input, invent answers, change unrelated tickets or invoke
+skills that are not installed. Repository rules override generic skill examples.
+
+Full browser QA runs in GitHub Actions for both Telegram and WhatsApp at the
+exact PR head. Workers have no host container socket. No change is ready for
+human merge until required CI checks and independent review pass. The local
+pre-push hook still applies to developer pushes; no bypass has been introduced.
+
+## Current rollout state
+
+The cluster launcher polls Jira every 60 seconds between work batches.
+Move a SCRUM issue to **Ready for agent** with the configured approver account.
+Only opt in issues suitable for sending to the configured model providers.
+The brief includes the summary, description and up to 4,000 trailing characters
+of comments from the approver. Attachments are excluded. The code snapshot
+is pinned at bundle creation. Editing the brief pauses processing.
+
+Stages run serially through triage, planning and Codex architecture review,
+with one automatic plan revision. Reports use the factory Jira identity.
+In **Needs input**, use a new plain Jira comment with the exact command from
+the latest report. Use `Reply <run-id> <answer>` for clarification or changes
+and `Approve <run-id>` for approval. Only the configured account can approve.
+Approval is recorded and the issue returns to To Do. No coding, PR, merge or
+deployment is triggered. Jira status changes outside the workflow pause work.
+Each issue is admitted once. Closed or blocked runs need operator inspection
+before another cycle. No automatic retries of interrupted model calls.
+
+### SCRUM-1 supervised pilot (2026-12-14)
+
+Eric selected SCRUM-1 for triage/planning and confirmed that Google Workspace
+addresses are supported alongside Gmail. Google-verified email must match the
+verified onboarding administrator email; a matching domain is insufficient.
+
+The source-only snapshot was `8ca533c23c72cc4c5e3fd0dd53cd1e383db8177f`.
+Qwen triage conversation `699fb3b3-8dd7-4876-afbe-472dd22cfbb1` reached its
+12-iteration limit, then finished after a supervised final-report instruction
+in the same conversation. Some draft references and assumptions were incorrect;
+its output must not be treated as approved implementation guidance.
+
+Independent review conversation `c2d92f4d-eb5d-4bc0-8e9f-9eaa5d39859c` failed
+with OpenRouter HTTP 402 (`openrouter_credits`). Account credit exhaustion is
+distinct from the inference key's daily spending cap. Do not retry continually
+or silently substitute a cheaper reviewer.
+
+On 2026-12-21, after the account was funded, we verified the previous failure
+and resumed the same conversation without resending the task. Claude Sonnet 4.6
+finished under the configured USD 1.50 stage limit. The proposed membership
+lookup omitted the administrator role check. We flagged this in SCRUM-1
+comment 10002. A completed review still requires judgment before coding.
+No application code was changed by the pilot.
+
+The OpenHands adapter accepts a finish action or final assistant text from the current run. A finished run
+without such a report is an error; raw event traces and model reasoning are not
+tracker reports. Automated recovery, durable outcome publishing and credit
+failure handling still require coordinator implementation.
+
+The UI image has been built and tested locally against the authenticated
+production runtime. It is not yet deployed in the cluster. The UI can connect
+to runtime settings, profiles and model APIs; its automation endpoints return
+404 until the separate automation integration is deployed.
+
+The runtime uses OpenHands 1.67.0 pinned by image digest. OSV checks for
+`openhands-sdk`, `openhands-agent-server`, `openhands-tools` and
+`openhands-workspace` returned no advisories on 2026-12-09. An additional OSV
+batch check found no advisories for the 353 registry packages in `factory/uv.lock`.
+This does not constitute a complete container vulnerability scan.
+
+`factory/stages.json` selects Haiku for triage and planning, Qwen for coding and QA, and
+GPT-6.3 Astra for local Codex reviews. `factory/run_stage.py` runs one explicitly supplied
+stage against the remote runtime, with independent iteration and dollar limits.
+It is not a scheduler and must not be used to retry an interrupted conversation
+blindly: the coordinator must reconcile persisted events before resending input.
+Each stage receives the repository rules and its vendored skill from the trusted
+coordinator checkout. These instructions are guidance, not a security sandbox;
+credential separation and publishing gates must also be enforced in code.
+
+## Runtime operations
+
+The `software-factory` namespace has a resource quota and restricted pod policy.
+The runtime has no Kubernetes service-account token, production secrets, host
+mounts, or public ingress. Egress permits DNS and public HTTPS while blocking
+private IPv4 ranges. Validate network isolation after networking changes.
+
+Deploy the encrypted SOPS resource before the chart and wait for its generated
+`openhands-runtime` Secret. Its authentication key protects the agent-server API.
+Do not pass that key in command arguments or commit it unencrypted.
+
+```bash
+export KUBECONFIG="$PWD/local-docs/production-kubeconfig"
+kubectl --server=https://127.0.0.1:16443 -n software-factory get pods
+kubectl --server=https://127.0.0.1:16443 -n software-factory \
+  port-forward service/openhands-runtime 18000:8000
+```
+
+Run Canvas locally on port 53000. Use the existing container if already running.
+Otherwise build and start it from the repository root with Rancher Desktop:
+
+```bash
+nerdctl build -t ristoh-factory-ui:1.60.0 factory/ui
+nerdctl run -d --name factory-ui-160 --read-only --tmpfs /tmp:rw,size=256m \
+  --cap-drop ALL --security-opt no-new-privileges \
+  -p 127.0.0.1:53000:3000 ristoh-factory-ui:1.60.0
+```
+
+Open `http://127.0.0.1:53000`, add backend `http://127.0.0.1:18000`, and supply
+the `SESSION_API_KEY` from the namespace's `openhands-runtime` Secret. Keep both
+forwards bound to localhost. Do not share the API key or include it in a URL.
+The browser stores the backend connection locally, so use a trusted browser
+profile. Do not manually launch work in the factory workspace while a
+coordinator-managed issue is running.
+
+Pause Jira consumption by setting `coordinator.active: false` in the
+production values. To stop the runtime too, set `runtime.replicas: 0` after
+work drains. Argo CD self-healing reverts manual scaling.
+
+Workspace and conversation records persist on a 5 GiB local PVC; runtime
+provider/profile settings use a separate 1 GiB PVC. Restart persistence was
+verified on 2026-12-14. This storage is not highly available and
+must not be treated as the sole durable source of task state. Before autonomous
+multi-issue processing, workspaces must be reset between issues and durable
+handoffs stored outside worker-controlled files.
+
+Credential rotation uses `gitops/production/secrets/software-factory.enc.yaml`.
+Restart the runtime after rotating its authentication key. Inference and
+management keys have separate lifetimes; their expiry monitoring remains part
+of the coordinator rollout.
+
+
+## SCRUM-1 local review on 2026-12-26
+
+Codex returned changes_requested at 8ca533c. A tenant membership row carries
+no verification proof. The optional direct Telegram provisioning route in
+app/api/onboarding_jobs.py requires its feature flag but does not require the
+verified session used by WhatsApp. Define trustworthy evidence for each grant
+and test missing evidence, revoked roles and tenant isolation. Review platform
+administration separately. This was a source-only architecture review using
+the earlier brief. The remote planning stage was unavailable during this run.
+
+## Hybrid pilot on 2026-12-26
+
+After the tunnel reopened, Qwen planning ac34c52f-f862-4ec4-aace-be995f08f76c
+returned an assistant message. The operator recovered the plan and verified
+that the corrected adapter reproduced the same report. Codex architecture
+review df768f78-1276-486a-b251-a63e12ecaf72 requested changes to email matching,
+verification evidence and session isolation. See SCRUM-1 comment 10004.
+The handoff was supervised. No coding or deployment followed.
+
+## Jira stage reports and identity
+
+An organization admin can create **Ristoh Software Factory** in Atlassian
+Administration → Directory → Service accounts. Give it Jira access and a
+SCRUM project role with Browse Projects and Add Comments. Check inherited
+group permissions. Add Transition Issues only when enabling workflow transitions.
+Select Create credentials → OAuth 2.0 and choose read:jira-user for the
+identity check, read:jira-work for duplicate checks and write:jira-work for comments.
+Limit the account itself to reporting permissions.
+
+Run `sops gitops/production/secrets/software-factory.enc.yaml` and append
+this item under spec.secretTemplates, substituting the actual values.
+
+```yaml
+- name: factory-jira-reporter
+  type: Opaque
+  stringData:
+    JIRA_OAUTH_CLIENT_ID: "<client ID>"
+    JIRA_OAUTH_CLIENT_SECRET: "<client secret>"
+    JIRA_CLOUD_ID: "<site UUID>"
+    JIRA_FACTORY_ACCOUNT_ID: "<service account ID>"
+```
+
+Supply these variables only to the trusted publisher. Each publication uses
+[Atlassian client credentials](https://support.atlassian.com/user-management/docs/create-oauth-2-0-credential-for-service-accounts/)
+to obtain an hour-long token in memory. Preview requires no credentials.
+Keep workflow administration credentials separate.
+
+Prepare one reviewed JSON summary per stage. Never submit raw events or credentials.
+
+```json
+{
+  "stage": "architecture_review",
+  "engine": "codex",
+  "model": "gpt-6.3-astra",
+  "revision": "8ca533c",
+  "run_id": "df768f78-1276-486a-b251-a63e12ecaf72",
+  "source_conversation": "ac34c52f-f862-4ec4-aace-be995f08f76c",
+  "summary": "Membership alone does not establish verified provisioning.",
+  "action": "clarify",
+  "decision": "Who grants platform administrator access?"
+}
+```
+
+Preview with `factory/.venv/bin/python factory/publish_report.py SCRUM-1 report.json`.
+Append `--publish` to post. The publisher checks the account ID and skips
+existing reports by that account with the same run ID on the issue. Serialize
+publication. OpenHands runs use their conversation UUID as run_id. Codex links
+only to its supplied OpenHands input. Links require the local UI on 53000 and
+the connected runtime. Actions are none, clarify, approve and revise.
+
+The cluster publisher handles reports automatically for opted-in work.
+The earlier supervised runs and their comments are not imported as approvals.
+
+## Planning and triage safeguards
+
+The initial SCRUM-1 run consumed 20 actions. Git rejected workspace ownership,
+then found an empty repository. The pilot source was in a nested directory.
+Subsequent reads were mostly distinct, so repeated-action detection alone
+could not solve this. A later refusal was marked finished by the runtime.
+
+Planning and triage now use a read-only snapshot from coordinator HEAD.
+The coordinator ranks matching lines from tracked application, frontend and
+test sources by distinct brief terms and includes nearby lines from up to
+ten files. Explicit ranges take priority within the 24,000 character limit.
+Only use source approved for the configured inference provider. Review the
+brief and commit first. Local changes are excluded from source excerpts.
+These stages have no shell or editor. Coding and QA still require a separately
+prepared workspace. The coordinator revision does not certify its contents.
+
+```bash
+export LITELLM_LOCAL_MODEL_COST_MAP=True OPENHANDS_SUPPRESS_BANNER=1
+factory/.venv/bin/python factory/run_stage.py planning brief.md \
+  --conversation-id "$(uuidgen)" \
+  --source app/onboarding_jobs.py:209-244 \
+  --source app/adapters/postgres.py:2003-2011 > result.json
+```
+
+Check outcome even when execution_status is finished. Only success exits
+zero. A valid response can still contain factual errors. Review the evidence
+before acting. OpenHands exits 1 on failure and 2 for blocked or needs_input.
+Codex exits 2 when paused and 3 for changes or questions. Reconcile existing
+runs before using a new ID. SDK stuck detection and per-run limits remain on.
+
+Preview a sanitized blocked or failed OpenHands notice with
+`factory/.venv/bin/python factory/publish_report.py SCRUM-1 result.json --failure`.
+Add --publish from the trusted reporter environment after checking the preview.
+This requires a single JSON object. Raw reports, traces and tool responses are
+excluded. Use a reviewed clarification report for needs_input. No automatic
+retry, posting, or issue transition occurs.
+
+## SCRUM-1 native workflow feasibility probe
+
+The opt-in probe uses the pinned SDK's WorkflowContext and TaskManager to
+run a named child from a fixed workflow script. The operator owns the script.
+A tool-free local parent delegates without a parent LLM call. This is separate
+from the deployed OpenHands UI and has no Jira write or coding path.
+
+With OPENROUTER_API_KEY supplied to the inference stages only, run one step
+per process using the same private checkpoint directory each time.
+
+```bash
+export LITELLM_LOCAL_MODEL_COST_MAP=True OPENHANDS_SUPPRESS_BANNER=1
+pilot_dir=$(mktemp -d)
+factory/.venv/bin/python factory/workflow_pilot.py "$pilot_dir"
+```
+
+Inspect the saved result after each step. Only proceed on success or an
+explicit request for one revision. Codex stages use the existing ChatGPT CLI
+login. A failed stage or request for input stops the probe. Do not retry
+against a fresh directory without reconciling prior work. An orphaned
+.started file requires operator investigation. Keep directories private,
+never accept checkpoints from an agent and remove them after investigation.
+
+SDK 1.67.0 lets registered child definitions set distinct models, iteration
+limits and budgets. The dynamic workflow starts fresh tasks and does not
+expose task resumption. It is not a durable Jira subscription. The local
+files demonstrate a handoff across process restarts only. They are not
+replicated or intended for production. The reviewed revision, one-cycle
+revision limit and final human approval stop are pilot code. There is no
+Jira approval consumer. SCRUM-1 still requires a human decision in Jira.
+
+Live delegation worked. Qwen returned malformed output or requests for input
+even with a specified React picker. Independent ChatGPT-authenticated Codex
+review of the earlier proposal requested explicit tenant-bound verification
+and denial pending reverification for missing evidence. The test suite
+exercises the revision and approval boundaries with fixtures. No live
+end-to-end approval or restart of a Kubernetes pod was attempted.
+
+For laptop-independent review, use an isolated trusted runner with its own
+checkout, Codex CLI, and private writable persistent CODEX_HOME. Authenticate
+on that runner with `codex login --device-auth` and complete the interactive
+step from a browser. Serialize access to the login, stop on auth failure
+and reauthorize when required. Never share credentials with OpenHands or
+untrusted PR code. For API-key automation the existing adapter would need
+a separate authentication mode and separate billing.
+
+- https://developers.openai.com/codex/auth
+- https://developers.openai.com/codex/noninteractive
+- https://docs.openhands.dev/sdk/guides/agent-dynamic-workflow.md
+
+## Headless Codex and model comparison
+
+On a fresh installation authenticate the GitOps-managed reviewer once.
+The existing codex-home claim retains its login across restarts.
+
+```bash
+export KUBECONFIG="$PWD/local-docs/production-kubeconfig"
+kubectl --server=https://127.0.0.1:16443 -n software-factory \
+  rollout status deployment/codex-reviewer
+kubectl --server=https://127.0.0.1:16443 -n software-factory \
+  exec -it deployment/codex-reviewer -c reviewer -- codex login --device-auth
+```
+
+Complete the device prompt privately. Check with the same exec command and
+`codex login status`. Sign out with `codex logout` before retiring this runner.
+Keep pod exec, PVC access and workload administration limited to trusted
+operators. Anyone with these privileges could act as the signed-in user.
+One replica uses a dedicated node-local volume. It survives pod replacement
+on the same node, not loss of the node. There is no inbound service, and
+the reviewer has only public HTTPS and cluster DNS egress. The install step
+checks the pinned Linux x64 package against its SHA-512 before unpacking.
+Update the artifact URL and checksum together.
+
+For a fresh comparison use a separate directory per model. Keep the same
+directory and override across steps. Use the existing factory environment
+with the OpenRouter inference key for the OpenHands steps only.
+
+```bash
+export LITELLM_LOCAL_MODEL_COST_MAP=True OPENHANDS_SUPPRESS_BANNER=1
+pilot_dir=$(mktemp -d)
+factory/.venv/bin/python factory/workflow_pilot.py "$pilot_dir" \
+  --model openrouter/anthropic/claude-haiku-4.5 --cluster-review
+```
+
+Each invocation runs one step. The cluster option uses the existing Codex
+review schema and a serialized, tool-disabled review of source excerpts.
+It sends the proposal over stdin and never copies a laptop login to the pod.
+The pilot still runs OpenHands and stores its checkpoints on the operator
+machine. The reviewer itself can run anywhere in the cluster; the supervised
+transport needs a live kubectl connection. An independent trigger and durable
+handoff remain necessary for fully unattended execution. Do not grant the
+OpenHands runtime pod exec credentials. No Jira, PR or deployment action
+is triggered by the pilot.
+
+## Cluster launcher operations
+
+The production Argo CD Application loads `values-launcher.yaml` followed by
+`values-production.yaml`. The latter keeps Canvas local. The runtime and
+the reviewer/coordinator pod operate without the UI, tunnel or laptop.
+
+The deployment workflow generates `factory-bundle-gitops` from the last commit
+affecting the allowlisted factory inputs. The repository and delivery branch
+are public. Never add private data to these inputs. The bundle contains
+selected code, instructions and locked dependencies. It excludes local edits.
+Argo CD applies it using server-side apply before the workloads. The old
+manually applied `factory-bundle` remains available for rollback.
+
+A bundle change restarts the reviewer/coordinator pod. Check for active work
+before merging. An interrupted run or a ticket pinned to an earlier revision
+requires operator reconciliation. Do not retry model calls blindly.
+Keep the existing claims and leave the old Helm release intact during adoption.
+Uninstalling that release can delete resources now managed by Argo CD.
+
+For optional in-cluster Canvas, publish the frontend image, provision the
+registry pull Secret, append `values-cluster-ui.yaml` to the Application values
+and set `ui.image` to the immutable digest. This overlay reserves 100m of
+the reviewer's CPU limit for Canvas. Total limits are 3 CPU and 4002 MiB.
+Use `kubectl -n software-factory port-forward service/openhands-ui 53000:3000`
+instead of starting the local container. The API forward is still needed.
+
+The factory-work PVC holds sensitive checkpoints at /work/runs and cached
+dependencies. Restrict access like Jira data. The separate codex-home PVC
+remains private to the reviewer container. Both are node-local; no cross-node
+failover is implied. A completed result is saved before publishing. Reports
+deduplicate by service account and run ID. An interrupted model run stops for
+reconciliation. Inspect its conversation before retrying. To repeat a closed
+issue, take it out of Ready for agent, pause consumption and archive its
+checkpoint outside /work/runs, then opt in again after resuming. Never remove
+a checkpoint to bypass an unanswered decision.
+
+### Canvas model configuration
+
+The launcher overlay in `helm/software-factory/values-launcher.yaml` sets
+`coordinator.canvasProfiles`. On coordinator startup, the chart runs
+`files/profiles.py` against the agent server. It updates the Factory OpenRouter
+provider connection from the existing inference Secret and activates Haiku.
+Qwen is available for manual selection. Reserve these profile names for Helm.
+A restart reapplies the configured default. Removing a name from the overlay
+does not delete it from the server. After rotating the inference Secret,
+restart the coordinator to refresh the connection. Profile setup errors are
+logged and do not prevent Jira polling.
+
+Canvas uses the active profile for interactive chats. For automation, set
+`profile` in `factory/stages.json` to a key in `coordinator.canvasProfiles.models`.
+The SDK selects that profile explicitly for each remote launch. An unavailable
+profile blocks the run. Changing a model under a stable key requires only
+the Helm rollout. Changing stage assignments requires refreshing the bundle.
+
+Helm manages two reserved agent names. `factory-reader` has no workspace
+tools and handles triage and planning. `factory-worker` has terminal, file
+editor and task tracker access for explicitly invoked coding and QA.
+The Jira loop still stops at approval. Codex review uses its separate login.
+The coordinator drops the inference key after profile setup. The supervised
+local delegation experiment still needs its own inference key.
+Keep the backend session key separate from provider credentials.

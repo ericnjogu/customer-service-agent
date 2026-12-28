@@ -1,0 +1,36 @@
+{
+  "triage": {
+    "engine": "openhands",
+    "budget": 0.15,
+    "iterations": 12,
+    "profile": "haiku"
+  },
+  "planning": {
+    "engine": "openhands",
+    "budget": 0.25,
+    "iterations": 20,
+    "profile": "haiku"
+  },
+  "architecture_review": {
+    "engine": "codex",
+    "model": "gpt-6.3-astra",
+    "timeout": 600
+  },
+  "coding": {
+    "engine": "openhands",
+    "budget": 1.0,
+    "iterations": 60,
+    "profile": "qwen"
+  },
+  "review": {
+    "engine": "codex",
+    "model": "gpt-6.3-astra",
+    "timeout": 600
+  },
+  "qa": {
+    "engine": "openhands",
+    "budget": 0.35,
+    "iterations": 25,
+    "profile": "qwen"
+  }
+}

@@ -33,3 +33,12 @@ prefer explicit fields over fields stored in jsonb fields
 - If the user explicitly instructs which branch strategy to use, follow that instruction.
 - Keep unrelated or untracked local files out of commits unless the user explicitly asks
   to include them.
+
+## Engineering context and decisions
+
+Read docs/engineering/{product,architecture,decisions,testing}.md for project
+context. Verify claims against the task revision. For material choices compare
+alternatives, recommend one, cite evidence and describe trade-offs. Proceed on
+reversible engineering choices. Escalate unresolved business rules, changes to
+privilege boundaries and destructive operations with a recommended answer.
+Respect prior approvals. Keep new proposals distinct from accepted decisions.

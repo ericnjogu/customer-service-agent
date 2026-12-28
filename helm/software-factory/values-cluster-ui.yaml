@@ -1,0 +1,5 @@
+# Optional overlay. Supply ui.image pinned to a digest and ensure ghcr-pull exists.
+ui:
+  enabled: true
+reviewer:
+  cpuLimit: 900m

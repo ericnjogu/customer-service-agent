@@ -55,6 +55,10 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ${{ env.WEB_IMAGE }}:${{ github.sha }}
+      - uses: astral-sh/setup-uv@b75a909f75acd358c2196fb9a5f1299a9a8868a4 # v6
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+      - name: Prepare factory snapshot before switching branches
+        run: bash scripts/factory-bundle.sh "$RUNNER_TEMP/factory-bundle" --gitops
       - name: Rebuild immutable production delivery branch
         env:
           APP_DIGEST: ${{ steps.app.outputs.digest }}
@@ -78,6 +82,9 @@ jobs:
           value = value.replace(zeros, os.environ["WEB_DIGEST"], 1)
           path.write_text(value)
           PY
+          chart=helm/software-factory
+          cp -R "$RUNNER_TEMP/factory-bundle" "$chart/files/bundle"
+          helm lint "$chart" -f "$chart/values-launcher.yaml" -f "$chart/values-production.yaml"
           git add app helm gitops
           git commit -m "Deploy production $GITHUB_SHA"
           git push origin HEAD:deploy/production --force

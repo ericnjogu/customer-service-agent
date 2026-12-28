@@ -11,6 +11,42 @@ env:
   TOFU_VERSION: 1.12.6
 
 jobs:
+  software-factory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with: { python-version: "3.12" }
+      - uses: astral-sh/setup-uv@b75a909f75acd358c2196fb9a5f1299a9a8868a4 # v6
+      - run: uv sync --locked --project factory
+      - run: uv run --project factory ruff check factory
+      - run: uv run --project factory pytest -c factory/pyproject.toml factory/tests -q
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+      - run: helm lint helm/software-factory
+      - name: Validate factory production delivery
+        run: |
+          chart=helm/software-factory
+          bash scripts/factory-bundle.sh "$chart/files/bundle" --gitops
+          helm lint "$chart" -f "$chart/values-launcher.yaml" -f "$chart/values-production.yaml"
+          uv run --project factory python scripts/check-factory-delivery.py
+      - run: helm template software-factory helm/software-factory > /tmp/software-factory.yaml
+      - name: Build patched OpenHands UI
+        run: docker build -t factory-ui:test factory/ui
+      - name: Verify frontend-only runtime
+        run: |
+          docker run -d --name factory-ui --cpus=0.1 --memory=192m --read-only --tmpfs /tmp:rw,size=256m \
+            --cap-drop=ALL --security-opt=no-new-privileges \
+            -p 127.0.0.1:53000:3000 factory-ui:test
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:53000/ > /tmp/factory-ui.html; then
+              grep -qi '<html' /tmp/factory-ui.html
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs factory-ui
+          exit 1
+
   application:
     runs-on: ubuntu-latest
     services:

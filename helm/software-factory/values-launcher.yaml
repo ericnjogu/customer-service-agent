@@ -1,0 +1,11 @@
+# Use with the trusted factory-bundle ConfigMap. Keep the local UI separate.
+reviewer:
+  enabled: true
+coordinator:
+  enabled: true
+  active: true
+  canvasProfiles:
+    default: haiku
+    models:
+      haiku: openrouter/anthropic/claude-haiku-4.5
+      qwen: openrouter/qwen/qwen3-coder-next

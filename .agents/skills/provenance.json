@@ -1,0 +1,42 @@
+[
+  {
+    "skill": "planning-and-task-breakdown",
+    "repository": "https://github.com/addyosmani/agent-skills",
+    "revision": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "path": "skills/planning-and-task-breakdown",
+    "license": "MIT",
+    "adaptation": "Project execution contract inserted after frontmatter; upstream body retained."
+  },
+  {
+    "skill": "incremental-implementation",
+    "repository": "https://github.com/addyosmani/agent-skills",
+    "revision": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "path": "skills/incremental-implementation",
+    "license": "MIT",
+    "adaptation": "Project execution contract inserted after frontmatter; upstream body retained."
+  },
+  {
+    "skill": "code-review-and-quality",
+    "repository": "https://github.com/addyosmani/agent-skills",
+    "revision": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "path": "skills/code-review-and-quality",
+    "license": "MIT",
+    "adaptation": "Project execution contract inserted after frontmatter; upstream body retained."
+  },
+  {
+    "skill": "browser-testing-with-devtools",
+    "repository": "https://github.com/addyosmani/agent-skills",
+    "revision": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "path": "skills/browser-testing-with-devtools",
+    "license": "MIT",
+    "adaptation": "Project execution contract inserted after frontmatter; upstream body retained."
+  },
+  {
+    "skill": "triage",
+    "repository": "https://github.com/mattpocock/skills",
+    "revision": "9169c92c5e536f285f006f878095963b4afc675e",
+    "path": "skills/engineering/triage",
+    "license": "MIT",
+    "adaptation": "Project execution contract inserted after frontmatter; upstream body retained."
+  }
+]

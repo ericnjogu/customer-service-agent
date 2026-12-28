@@ -107,7 +107,7 @@ tracker reports. Automated recovery, durable outcome publishing and credit
 failure handling still require coordinator implementation.
 
 The UI image has been built and tested locally against the authenticated
-production runtime. It is not yet deployed in the cluster. The UI can connect
+production runtime. Production serves it through a private ClusterIP Service. The UI can connect
 to runtime settings, profiles and model APIs; its automation endpoints return
 404 until the separate automation integration is deployed.
 
@@ -144,14 +144,13 @@ kubectl --server=https://127.0.0.1:16443 -n software-factory \
   port-forward service/openhands-runtime 18000:8000
 ```
 
-Run Canvas locally on port 53000. Use the existing container if already running.
-Otherwise build and start it from the repository root with Rancher Desktop:
+Keep the runtime forward running. Stop any local Canvas container using
+port 53000, then start the private UI forward in another terminal:
 
 ```bash
-nerdctl build -t ristoh-factory-ui:1.60.0 factory/ui
-nerdctl run -d --name factory-ui-160 --read-only --tmpfs /tmp:rw,size=256m \
-  --cap-drop ALL --security-opt no-new-privileges \
-  -p 127.0.0.1:53000:3000 ristoh-factory-ui:1.60.0
+KUBECONFIG="$PWD/local-docs/production-kubeconfig" \
+  kubectl --server=https://127.0.0.1:16443 -n software-factory \
+  port-forward service/openhands-ui 53000:3000
 ```
 
 Open `http://127.0.0.1:53000`, add backend `http://127.0.0.1:18000`, and supply
@@ -245,7 +244,7 @@ Preview with `factory/.venv/bin/python factory/publish_report.py SCRUM-1 report.
 Append `--publish` to post. The publisher checks the account ID and skips
 existing reports by that account with the same run ID on the issue. Serialize
 publication. OpenHands runs use their conversation UUID as run_id. Codex links
-only to its supplied OpenHands input. Links require the local UI on 53000 and
+only to its supplied OpenHands input. Links require the UI forward on 53000 and
 the connected runtime. Actions are none, clarify, approve and revise.
 
 The cluster publisher handles reports automatically for opted-in work.
@@ -385,7 +384,7 @@ is triggered by the pilot.
 ## Cluster launcher operations
 
 The production Argo CD Application loads `values-launcher.yaml` followed by
-`values-production.yaml`. The latter keeps Canvas local. The runtime and
+`values-production.yaml`. The latter enables in-cluster Canvas. The runtime and
 the reviewer/coordinator pod operate without the UI, tunnel or laptop.
 
 The deployment workflow generates `factory-bundle-gitops` from the last commit
@@ -401,12 +400,12 @@ requires operator reconciliation. Do not retry model calls blindly.
 Keep the existing claims and leave the old Helm release intact during adoption.
 Uninstalling that release can delete resources now managed by Argo CD.
 
-For optional in-cluster Canvas, publish the frontend image, provision the
-registry pull Secret, append `values-cluster-ui.yaml` to the Application values
-and set `ui.image` to the immutable digest. This overlay reserves 100m of
-the reviewer's CPU limit for Canvas. Total limits are 3 CPU and 4002 MiB.
-Use `kubectl -n software-factory port-forward service/openhands-ui 53000:3000`
-instead of starting the local container. The API forward is still needed.
+The delivery workflow builds Canvas from factory/ui, publishes it to GHCR
+and pins the digest in the delivery branch. Ensure the namespace's ghcr-pull
+Secret can read the package. Canvas has no public ingress. It uses 100m of
+the original reviewer CPU allowance. Total limits are 3 CPU and 4002 MiB.
+For a local-only UI, disable ui.enabled and restore reviewer.cpuLimit to "1".
+During initial adoption the reviewer must release 100m before the UI can start.
 
 The factory-work PVC holds sensitive checkpoints at /work/runs and cached
 dependencies. Restrict access like Jira data. The separate codex-home PVC

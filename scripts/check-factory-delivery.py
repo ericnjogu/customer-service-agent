@@ -34,17 +34,17 @@ for filename in source["helm"]["valueFiles"]:
     cmd.extend(["-f", str(chart / filename)])
 
 for cluster_ui in (False, True):
-    if cluster_ui:
-        cmd.extend(
-            ["-f", str(chart / "values-cluster-ui.yaml"), "--set", "ui.image=example/ui:test"]
-        )
-    manifests = list(yaml.safe_load_all(subprocess.check_output(cmd)))
+    overrides = [] if cluster_ui else ["--set", "ui.enabled=false,reviewer.cpuLimit=1"]
+    manifests = list(yaml.safe_load_all(subprocess.check_output(cmd + overrides)))
     deployments = {
         doc["metadata"]["name"]: doc["spec"] for doc in manifests if doc["kind"] == "Deployment"
     }
     expected = {"codex-reviewer", "openhands-runtime"}
     if cluster_ui:
         expected.add("openhands-ui")
+        ui = deployments["openhands-ui"]["template"]["spec"]
+        assert "-factory-ui@sha256:" in ui["containers"][0]["image"]
+        assert not any(doc["kind"] == "Ingress" for doc in manifests)
     assert deployments.keys() == expected
     pod = deployments["codex-reviewer"]["template"]["spec"]
     assert {c["name"] for c in pod["containers"]} == {"coordinator", "reviewer"}

@@ -20,6 +20,14 @@ prefer explicit fields over fields stored in jsonb fields
 - Run relevant unit/frontend tests during editing as well. Report checks that
   could not run; do not claim that local success confirms GitHub CI success.
 
+## Pull request identity
+
+- Create pull requests as the installed `en-codex` GitHub App. Verify the app
+  slug and repository permission before creation and confirm the resulting
+  author is `en-codex[bot]`. If unavailable, ask before using a personal account.
+- Use a short-lived installation token scoped to this repository. Keep signing
+  keys and tokens out of Git, logs and PR text.
+
 ## Pull request branch policy
 
 - Check the current branch's pull request status before committing or opening a PR.

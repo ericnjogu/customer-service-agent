@@ -3,6 +3,9 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: openhands-ui
+  annotations:
+    # Wait for the reviewer to release 100m of namespace CPU quota.
+    argocd.argoproj.io/sync-wave: "2"
 spec:
   replicas: 1
   strategy: {type: Recreate}

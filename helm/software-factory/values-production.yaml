@@ -1,6 +1,9 @@
-# Apply after values-launcher.yaml. Canvas runs on the operator's machine.
+# Apply after values-launcher.yaml. Delivery replaces the placeholder digest.
 ui:
-  enabled: false
+  enabled: true
+  image: ghcr.io/ericnjogu/customer-service-agent-factory-ui@sha256:0000000000000000000000000000000000000000000000000000000000000000
+reviewer:
+  cpuLimit: 900m
 coordinator:
   manageBundle: true
   bundle: factory-bundle-gitops

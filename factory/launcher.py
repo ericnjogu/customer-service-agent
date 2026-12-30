@@ -21,6 +21,7 @@ STATES = {
 
 
 def text(node):
+    """Extract readable text from nested Jira document nodes."""
     if not isinstance(node, dict):
         return ""
     if node.get("type") == "text":
@@ -30,10 +31,12 @@ def text(node):
 
 
 def get(client, path, **params):
+    """Fetch one Jira resource and propagate HTTP errors before parsing the response."""
     return client.get(path, params=params).raise_for_status().json()
 
 
 def entries(client, path, key):
+    """Stream Jira records and reject incomplete pagination."""
     start = 0
     while True:
         page = get(client, path, startAt=start, maxResults=100)
@@ -46,6 +49,7 @@ def entries(client, path, key):
 
 
 def opted_in(client, key, actor):
+    """Require the authorized operator to have made the latest transition to Ready for agent."""
     changes = entries(client, f"issue/{key}/changelog", "values")
     latest = None
     for change in changes:
@@ -56,12 +60,14 @@ def opted_in(client, key, actor):
 
 
 def transition(client, key, target):
+    """Resolve the target status against the issue's currently available Jira transitions."""
     path = f"issue/{key}/transitions"
     choice = next(t for t in get(client, path)["transitions"] if t["to"]["name"] == target)
     client.post(path, json={"transition": {"id": choice["id"]}}).raise_for_status()
 
 
 def reply(comments, actor, state):
+    """Accept only explicit commands from the approver for the current run after its report."""
     for comment in comments:
         if comment["author"]["accountId"] != actor or int(comment["id"]) <= int(state["comment"]):
             continue
@@ -77,6 +83,7 @@ def reply(comments, actor, state):
 
 
 def execute(state):
+    """Route review to the pod's Codex container and delegate read-only stages to OpenHands."""
     from uuid import UUID
 
     from run_stage import remote, stage_config
@@ -118,7 +125,10 @@ def execute(state):
     # WorkflowContext's default manager creates local children. Supply its
     # task-starter protocol so children retain server-side profiles and limits.
     class RemoteTasks:
+        """Adapt SDK task dispatch to the remote runtime and its configured model profiles."""
+
         def start_task(self, prompt, subagent_type, **kwargs):
+            """Run the selected stage under its existing run ID and return the serialized report."""
             if subagent_type != stage:
                 raise ValueError("Unexpected subagent")
             result = remote(
@@ -132,6 +142,7 @@ def execute(state):
             return SimpleNamespace(result=json.dumps(result), error=None)
 
         def close(self):
+            """Leave the shared runtime running when the workflow context closes."""
             pass
 
     import asyncio
@@ -144,6 +155,7 @@ def execute(state):
 
 
 def summarize(state, result):
+    """Convert a stage result into a Jira report with the required human action."""
     stage = state["stage"]
     codex = stage == "architecture_review"
     report = result.get("report", {})
@@ -191,6 +203,7 @@ def summarize(state, result):
 
 
 def advance(state):
+    """Choose the next stage or stop for clarification, approval or investigation."""
     action = state["action"]
     if action in ("clarify", "approve"):
         state.update(phase="waiting", target=WAIT)
@@ -204,6 +217,7 @@ def advance(state):
 
 
 def tick(client, state, actor, account, revision):
+    """Advance one phase, yielding checkpoints around external calls to prevent blind retries."""
     key = state["key"]
     phase = state["phase"]
     if phase == "closed":
@@ -281,6 +295,7 @@ def tick(client, state, actor, account, revision):
 
 
 def brief_for(key, fields):
+    """Build the stable issue text used to detect edits during a run."""
     return key + " " + fields["summary"] + "\n" + text(fields.get("description"))
 
 

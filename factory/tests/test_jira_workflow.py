@@ -6,6 +6,7 @@ from configure_jira import STATUSES, build_update
 
 @pytest.fixture
 def workflow():
+    """Build a project workflow fixture with existing statuses and transitions."""
     return {
         "statuses": [
             {"id": "1", "name": "To Do", "statusReference": "1", "statusCategory": "TODO"}
@@ -33,6 +34,7 @@ def workflow():
 
 
 def test_additive_update_preserves_existing_workflow_and_version(workflow):
+    """Verify that adding factory stages preserves existing workflow data."""
     before = deepcopy(workflow)
     update = build_update(workflow)
     assert workflow == before
@@ -46,11 +48,13 @@ def test_additive_update_preserves_existing_workflow_and_version(workflow):
 
 
 def test_no_update_when_stages_exist(workflow):
+    """Ensure a second configuration pass produces no changes."""
     workflow["statuses"] += [{"name": name} for name in STATUSES]
     assert build_update(workflow) is None
 
 
 def test_refuses_global_workflow(workflow):
+    """Prevent the project setup tool from modifying a shared workflow."""
     workflow["workflows"][0]["scope"]["type"] = "GLOBAL"
     with pytest.raises(ValueError, match="project-scoped"):
         build_update(workflow)

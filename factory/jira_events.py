@@ -67,6 +67,7 @@ COLUMNS = (
 
 
 async def checkpoint(c, state, *, importing=False):
+    """Persist a workflow snapshot without overwriting newer state during legacy import."""
     args = [
         json.dumps(state[k]) if k in JSON_FIELDS and k in state else state.get(k) for k in COLUMNS
     ]
@@ -83,11 +84,13 @@ async def checkpoint(c, state, *, importing=False):
 
 
 async def require_factory_db(c):
+    """Reject a misdirected connection before installing tables or queuing work."""
     if await c.fetchval("SELECT current_database()") != "software_factory":
         raise ValueError("FACTORY_DATABASE_URL must target the dedicated software_factory database")
 
 
 async def initialize(pool, legacy=None):
+    """Serialize schema setup and import missing checkpoints from the previous launcher."""
     async with pool.acquire() as c, c.transaction():
         await require_factory_db(c)
         await c.execute("SELECT pg_advisory_xact_lock(228071)")
@@ -103,6 +106,7 @@ async def initialize(pool, legacy=None):
 
 
 async def enqueue(pool, event_id, key, kind):
+    """Commit the delivery identifier and its queue job together, ignoring duplicates."""
     if not ISSUE.fullmatch(key):
         raise ValueError("Invalid project")
     async with pool.acquire() as c, c.transaction():
@@ -119,10 +123,12 @@ async def enqueue(pool, event_id, key, kind):
 
 
 def receiver(pool, secret, account):
+    """Bind the signing secret and factory identity to the Jira webhook handler."""
     if not secret or not account:
         raise ValueError("Jira signing secret and factory identity required")
 
     async def receive(request):
+        """Verify the raw request, filter unrelated events and acknowledge only durable work."""
         if request.headers.get("Content-Encoding", "identity") != "identity":
             raise web.HTTPUnsupportedMediaType()
         body = await request.read()
@@ -161,6 +167,7 @@ def receiver(pool, secret, account):
 
 
 async def process(pool, revision, job):
+    """Resume from the last checkpoint and record failures without retaining provider details."""
     event_id = job.payload.decode()
     async with pool.acquire() as c:
         key = await c.fetchval(
@@ -202,6 +209,7 @@ async def process(pool, revision, job):
 
 
 def worker(pool, revision):
+    """Serialize Jira jobs and hold exhausted retries for operator investigation."""
     manager = QueueManager(Queries(AsyncpgPoolDriver(pool)))
 
     @manager.entrypoint(
@@ -213,12 +221,14 @@ def worker(pool, revision):
         ),
     )
     async def handle(job):
+        """Dispatch one queued delivery against the pinned source revision."""
         await process(pool, revision, job)
 
     return manager
 
 
 async def serve(app, *, bundle=Path("/bundle"), legacy=Path("/work/runs")):
+    """Start webhook intake even when processing is paused and drain the worker on shutdown."""
     async with asyncpg.create_pool(
         os.environ["FACTORY_DATABASE_URL"], min_size=1, max_size=6
     ) as pool:
@@ -248,6 +258,7 @@ async def serve(app, *, bundle=Path("/bundle"), legacy=Path("/work/runs")):
             )
 
         async def health(request):
+            """Report a failed consumer so Kubernetes can restart the coordinator."""
             return web.Response(status=503 if task and task.done() else 200)
 
         app.router.add_get("/health", health)
@@ -260,6 +271,7 @@ async def serve(app, *, bundle=Path("/bundle"), legacy=Path("/work/runs")):
 
 
 async def replay(key):
+    """Queue a fresh check of the issue without overriding its stored workflow state."""
     async with asyncpg.create_pool(
         os.environ["FACTORY_DATABASE_URL"], min_size=1, max_size=2
     ) as pool:

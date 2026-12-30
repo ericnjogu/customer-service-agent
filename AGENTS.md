@@ -11,6 +11,14 @@
 ## Database fields policy
 prefer explicit fields over fields stored in jsonb fields
 
+## Python docstrings
+
+- Add a concise docstring to every Python class, function and method you create
+  or modify, including private helpers, nested functions and tests.
+- Explain the purpose and any non-obvious behavior, side effects or constraints.
+  For tests, describe the behavior being verified. Avoid restating the signature.
+- Update existing docstrings when behavior changes.
+
 ## Local validation policy
 
 - After each completed onboarding change, run both browser QA channels with

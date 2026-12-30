@@ -49,6 +49,7 @@ RANGES = [
 
 
 def register(stage, model=None):
+    """Register a tool-free pilot child with the stage limits and optional model override."""
     config = stage_config(stage)
     name = "pilot-" + stage
     definition = AgentDefinition(
@@ -68,6 +69,7 @@ def register(stage, model=None):
     )
 
     def child(llm):
+        """Construct the child with an independent model configuration and no default tools."""
         return Agent(
             llm=llm.model_copy(update={"model": definition.model}),
             tools=[],
@@ -79,6 +81,7 @@ def register(stage, model=None):
 
 
 def delegate(parent, stage, prompt):
+    """Dispatch a single named child using a fixed script with the prompt encoded as data."""
     context = WorkflowContext(parent, max_concurrency=1)
     try:
         # Fixed operator-owned script. Prompt is encoded as a literal, never executable.
@@ -92,6 +95,7 @@ def delegate(parent, stage, prompt):
 
 
 def next_step(records):
+    """Choose the next pilot step, allowing one revision before stopping for review."""
     for stage in ("triage", "planning", "architecture_review", "revision", "second_review"):
         if stage not in records:
             return stage
@@ -107,6 +111,7 @@ def next_step(records):
 
 
 def pilot(folder, model=None, *, cluster=False):
+    """Run at most one SCRUM-1 experiment step and checkpoint it against the current commit."""
     if model and not model.startswith("openrouter/"):
         raise ValueError("Expected an OpenRouter model")
     revision = git("rev-parse", "HEAD").strip()

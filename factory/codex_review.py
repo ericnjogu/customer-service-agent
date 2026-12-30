@@ -1,4 +1,4 @@
-"""Run a local ChatGPT-authenticated reviewer without forwarding worker secrets."""
+"""Run the ChatGPT-authenticated Codex CLI in the reviewer container or a manual checkout."""
 
 import json
 import os
@@ -22,10 +22,13 @@ SCHEMA = {
 
 
 class ReviewPaused(Exception):
+    """Pause review when login, execution or verdict validation fails."""
+
     pass
 
 
 def review(prompt, settings, *, excerpts_only=False):
+    """Run the ChatGPT-authenticated CLI with a restricted environment and validate its verdict."""
     env = {
         k: os.environ[k]
         for k in ("PATH", "HOME", "USER", "LANG", "TMPDIR", "CODEX_HOME")

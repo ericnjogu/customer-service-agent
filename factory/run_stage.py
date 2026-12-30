@@ -43,6 +43,7 @@ def final_report(events) -> str:
 
 
 def stage_config(stage: str) -> dict:
+    """Validate the selected engine and its timeout or inference limits."""
     settings = json.loads(STAGES_PATH.read_text())[stage]
     if stage in {"architecture_review", "review"}:
         if settings["engine"] != "codex" or not 0 < settings["timeout"] <= 1800:
@@ -71,6 +72,7 @@ the source, distinguish existing behavior from proposed requirements. No Markdow
 
 
 def outcome(text):
+    """Parse the final report and reject unsupported outcomes or incomplete evidence."""
     text = text.strip().removeprefix("```json").removesuffix("```").strip()
     try:
         data = json.loads(text)
@@ -93,6 +95,7 @@ def outcome(text):
 
 
 def run_stage(stage: str, prompt: str, conversation_id: UUID, sources=()) -> None:
+    """Run one operator-selected stage and emit its result with a status-specific exit code."""
     settings = stage_config(stage)
     if settings["engine"] == "codex":
         info = {"stage": stage, "conversation_id": str(conversation_id), "engine": "codex"}
@@ -149,12 +152,14 @@ def run_stage(stage: str, prompt: str, conversation_id: UUID, sources=()) -> Non
 
 
 def resource(workspace, path):
+    """Fetch a JSON resource from the authenticated OpenHands runtime."""
     response = workspace.client.get("/api/" + path)
     response.raise_for_status()
     return response.json()
 
 
 def profile_model(workspace, name):
+    """Resolve the named profile only when its OpenRouter connection is usable."""
     for item in resource(workspace, "profiles")["profiles"]:
         if (
             item["name"] == name
@@ -167,6 +172,7 @@ def profile_model(workspace, name):
 
 
 def remote(stage, prompt, conversation_id, settings, revision, sources):
+    """Run one bounded remote conversation and collect its final stage report."""
     instructions = stage_prompt(stage, prompt)
     if stage in READ_ONLY:
         context = snapshot(prompt, revision, sources)

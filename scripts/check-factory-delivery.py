@@ -10,6 +10,7 @@ import yaml
 
 
 def quantity(value):
+    """Normalize chart CPU and memory values to millicores and MiB for quota checks."""
     text = str(value)
     if text.endswith("Mi"):
         return int(text[:-2])

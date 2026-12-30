@@ -6,6 +6,7 @@ import urllib.request
 
 
 def request(path, method="GET", **body):
+    """Send an authenticated JSON request to the OpenHands Agent Server."""
     req = urllib.request.Request(
         os.environ["OPENHANDS_RUNTIME_URL"].rstrip("/") + "/api/" + path,
         headers={
@@ -20,6 +21,7 @@ def request(path, method="GET", **body):
 
 
 def sync(config):
+    """Refresh the factory provider and profiles without taking over unrelated connections."""
     models = config["models"]
     default = config["default"]
     if default not in models or not all(name.isascii() and name.isalnum() for name in models):

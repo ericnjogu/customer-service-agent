@@ -20,6 +20,7 @@ STATUSES = {
 
 
 def build_update(current: dict) -> dict | None:
+    """Add missing stages without changing the existing project workflow version."""
     if len(current["workflows"]) != 1:
         raise ValueError("Expected exactly one workflow; inspect project configuration")
     workflow = current["workflows"][0]
@@ -63,6 +64,7 @@ def build_update(current: dict) -> dict | None:
 
 
 def main(apply: bool) -> None:
+    """Validate the proposed SCRUM workflow and submit it only when explicitly requested."""
     with httpx.Client(
         base_url=os.environ.get("JIRA_URL", "https://ristoh.atlassian.net"),
         auth=(os.environ["JIRA_EMAIL"], os.environ["JIRA_API_TOKEN"]),

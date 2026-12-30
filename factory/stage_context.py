@@ -11,10 +11,12 @@ LIMIT = 24000
 
 
 def git(*args):
+    """Run Git at the trusted checkout root and return its text output."""
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True)
 
 
 def snapshot(task, revision, sources=()):
+    """Select bounded excerpts from tracked files, prioritizing requested source ranges."""
     files = {
         path
         for line in git(

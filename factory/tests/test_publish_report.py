@@ -7,6 +7,7 @@ from publish_report import publish, render
 
 
 def test_separate_review_identity_and_repeat_publication():
+    """Verify reviewer attribution and idempotent publication by run ID."""
     source = str(uuid4())
     report = dict(
         stage="architecture_review",
@@ -24,6 +25,7 @@ def test_separate_review_identity_and_repeat_publication():
     comments = []
 
     def handler(req):
+        """Simulate the reporting identity and store comments across retries."""
         if req.url.path.endswith("myself"):
             return httpx.Response(200, json={"accountId": "factory"})
         if req.method == "POST":
@@ -48,6 +50,7 @@ def test_separate_review_identity_and_repeat_publication():
 
 @pytest.mark.parametrize("valid", [True, False])
 def test_reporter_auth(monkeypatch, valid):
+    """Verify the service account token exchange and Jira authorization headers."""
     from urllib.parse import parse_qs
 
     from publish_report import reporter_client
@@ -58,6 +61,7 @@ def test_reporter_auth(monkeypatch, valid):
     monkeypatch.setenv("JIRA_OAUTH_CLIENT_SECRET", "test+secret")
 
     def handler(req):
+        """Check OAuth and Jira requests without sending real credentials."""
         if req.method == "POST":
             assert str(req.url) == "https://auth.atlassian.com/oauth/token"
             assert "authorization" not in req.headers
@@ -84,6 +88,7 @@ def test_reporter_auth(monkeypatch, valid):
 
 
 def test_failure_notice_excludes_untrusted_details():
+    """Ensure a failed stage cannot publish raw provider errors to Jira."""
     from publish_report import failure_notice
 
     result = dict(
@@ -102,6 +107,7 @@ def test_failure_notice_excludes_untrusted_details():
 
 
 def test_native_jira_formatting():
+    """Check that Jira receives native formatting for actions and findings."""
     run = str(uuid4())
     blocks = render(
         dict(

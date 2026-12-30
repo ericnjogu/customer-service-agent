@@ -12,6 +12,7 @@ import run_stage  # noqa: E402
 
 
 def finished_event(message="Evidence-based report"):
+    """Build a finish event with separate private reasoning to test report isolation."""
     return run_stage.ActionEvent.model_construct(
         action=run_stage.FinishAction(message=message),
         thought=["Private reasoning must not be published"],
@@ -20,10 +21,14 @@ def finished_event(message="Evidence-based report"):
 
 @pytest.mark.parametrize("status", ["finished", "error", "paused"])
 def test_stage_closes_remote_session_and_rejects_incomplete_work(monkeypatch, status, capsys):
+    """Check remote limits, session cleanup and handling of nonterminal results."""
     calls = []
 
     class Conversation:
+        """Model the remote conversation lifecycle with a controlled execution status."""
+
         def __init__(self, workspace, request, **kwargs):
+            """Validate the requested profile and resource limits before simulating a run."""
             kwargs = request.model_dump()
             self.state = SimpleNamespace(execution_status=SimpleNamespace(value=status), events=[])
             assert kwargs["max_budget_per_run"] == 0.15
@@ -33,9 +38,11 @@ def test_stage_closes_remote_session_and_rejects_incomplete_work(monkeypatch, st
             assert request.agent is None
 
         def send_message(self, prompt):
+            """Capture the prompt for assertions about stage instructions."""
             calls.append(("send", prompt))
 
         def run(self):
+            """Emit a complete report independently of the simulated execution status."""
             self.state.events.append(
                 finished_event(
                     json.dumps(
@@ -51,6 +58,7 @@ def test_stage_closes_remote_session_and_rejects_incomplete_work(monkeypatch, st
             calls.append("run")
 
         def close(self):
+            """Record cleanup so tests can detect leaked sessions."""
             calls.append("close")
 
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
@@ -101,16 +109,19 @@ def test_stage_closes_remote_session_and_rejects_incomplete_work(monkeypatch, st
 
 
 def test_report_contains_only_explicit_finish_message():
+    """Ensure only the explicit finish message reaches the report."""
     assert run_stage.final_report([object(), finished_event()]) == "Evidence-based report"
 
 
 @pytest.mark.parametrize("events", [[], [object()], [finished_event(" ")]])
 def test_missing_final_report_is_not_success(events):
+    """Treat a missing terminal report as incomplete work."""
     with pytest.raises(RuntimeError, match="without an explicit final report"):
         run_stage.final_report(events)
 
 
 def test_terminal_assistant_message_excludes_reasoning_and_stale_answers():
+    """Ignore stale responses and private reasoning when selecting the final message."""
     from openhands.sdk.llm import Message, TextContent
 
     reply = run_stage.MessageEvent(
@@ -128,6 +139,7 @@ def test_terminal_assistant_message_excludes_reasoning_and_stale_answers():
 
 
 def test_snapshot_is_pinned_and_restricted():
+    """Check source allowlists and isolation from uncommitted changes."""
     from stage_context import snapshot
 
     revision = run_stage.git("rev-parse", "HEAD").strip()
@@ -144,6 +156,7 @@ def test_snapshot_is_pinned_and_restricted():
 
 
 def test_terminal_refusal_is_not_success():
+    """Ensure an assistant refusal cannot advance the workflow."""
     assert run_stage.outcome("I cannot complete this task")["outcome"] == "failed"
     for status in ("blocked", "needs_input", "failed", "success"):
         result = run_stage.outcome(
@@ -155,7 +168,10 @@ def test_terminal_refusal_is_not_success():
 
 
 def test_iteration_limit_is_sanitized(monkeypatch, capsys):
+    """Check that iteration exhaustion yields a safe failure reason."""
+
     def interrupted(*args):
+        """Simulate a runtime interruption without starting a remote conversation."""
         raise run_stage.ConversationRunError(
             uuid4(),
             RuntimeError("secret"),
@@ -181,6 +197,7 @@ def test_iteration_limit_is_sanitized(monkeypatch, capsys):
     ],
 )
 def test_unusable_profile_never_falls_back_to_canvas_default(monkeypatch, change):
+    """Prevent missing credentials from silently switching the selected model."""
     item = dict(
         name="haiku", api_key_set=True, provider_connection_broken=False, model="openrouter/test"
     )
@@ -190,6 +207,7 @@ def test_unusable_profile_never_falls_back_to_canvas_default(monkeypatch, change
 
 
 def test_reader_rejects_terminal_access(monkeypatch):
+    """Restrict read-only stages to their permitted tools."""
     monkeypatch.setenv("OPENHANDS_RUNTIME_URL", "test-only")
     monkeypatch.setenv("OPENHANDS_RUNTIME_API_KEY", "test-only")
     monkeypatch.setattr(run_stage, "RemoteWorkspace", lambda **kwargs: None)

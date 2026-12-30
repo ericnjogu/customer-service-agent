@@ -8,7 +8,10 @@ from codex_review import ReviewPaused, review
 
 
 class Handler(BaseHTTPRequestHandler):
+    """Serve review requests on the pod's loopback interface."""
+
     def do_POST(self):
+        """Validate a bounded prompt and return an excerpt-only verdict or pause reason."""
         size = int(self.headers.get("Content-Length", "0"))
         if self.path != "/review" or not 1 <= size <= 180000:
             self.send_error(400)

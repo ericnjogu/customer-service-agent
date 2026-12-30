@@ -9,6 +9,7 @@ from stage_instructions import SKILLS
 
 
 def test_stages_have_explicit_models_and_bounded_work():
+    """Check the model selection and execution limits of each stage."""
     stages = json.loads((Path(__file__).parents[1] / "stages.json").read_text())
     assert stages.keys() == SKILLS.keys()
     for stage, config in stages.items():
@@ -34,6 +35,7 @@ def test_stages_have_explicit_models_and_bounded_work():
     ],
 )
 def test_local_review_gate(monkeypatch, capsys, case, code):
+    """Exercise login failures, quota pauses and verdict exit codes without invoking Codex."""
     import run_stage
 
     calls = []
@@ -41,6 +43,7 @@ def test_local_review_gate(monkeypatch, capsys, case, code):
     monkeypatch.setenv("JIRA_API_TOKEN", "never-forward")
 
     def invoke(args, **kwargs):
+        """Simulate CLI responses and check that worker credentials stay private."""
         calls.append(args)
         assert "never-forward" not in kwargs["env"].values()
         if args[1] == "login":
@@ -69,7 +72,10 @@ def test_local_review_gate(monkeypatch, capsys, case, code):
 
 
 def test_headless_reviewer_limits_tools_and_uses_stdin(monkeypatch):
+    """Verify that excerpt-only reviews run outside the checkout with execution tools disabled."""
+
     def invoke(args, **kwargs):
+        """Capture CLI options and write a valid review without contacting the model."""
         if args[1] == "login":
             return SimpleNamespace(returncode=0, stdout="Logged in using ChatGPT", stderr="")
         assert "--skip-git-repo-check" in args
@@ -88,9 +94,11 @@ def test_headless_reviewer_limits_tools_and_uses_stdin(monkeypatch):
 
 
 def test_cluster_does_not_fall_back_to_laptop(monkeypatch):
+    """Ensure a failed cluster review stops instead of consuming workstation credentials."""
     calls = []
 
     def invoke(args, **kwargs):
+        """Simulate an unavailable Kubernetes reviewer and capture the attempted command."""
         calls.append(args)
         assert "deployment/codex-reviewer" in args
         assert "private task" not in " ".join(args)

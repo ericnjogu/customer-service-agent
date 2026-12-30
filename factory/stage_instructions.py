@@ -32,6 +32,7 @@ must report problems rather than editing the implementation under review.
 
 
 def stage_prompt(stage: str, task: str) -> str:
+    """Combine trusted repository rules and stage guidance with the supplied assignment."""
     skill = SKILLS[stage]
     guidance = (ROOT / ".agents" / "skills" / skill / "SKILL.md").read_text()
     repository_rules = (ROOT / "AGENTS.md").read_text()

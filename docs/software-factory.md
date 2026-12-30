@@ -2,11 +2,13 @@
 
 ## Execution contract
 
-The pilot uses open-source OpenHands with OpenRouter inference. Jira SCRUM is
+The factory uses open-source OpenHands with OpenRouter inference. Jira SCRUM is
 the task and human-handoff interface. Only issues explicitly moved to **Ready
-for agent** are eligible. One issue runs at a time. The coordinator owns tracker
-updates and GitHub publishing; model-controlled workers do not receive those
-credentials. Human approval and merging remain mandatory. The existing
+for agent** are eligible. Several issues can queue at once. The coordinator
+processes one delivery at a time. When an issue reaches **Needs input**, it
+saves the checkpoint and releases the worker for another issue. A new Jira
+comment queues a check for an authorized reply. The coordinator owns Jira
+updates and keeps tracker credentials out of model-controlled workers. Human approval and merging remain mandatory. The existing
 merge-triggered production pipeline remains authoritative.
 
 The inference key has a provider-enforced USD 5 daily limit. Budget exhaustion
@@ -14,26 +16,29 @@ must pause work rather than retry continually. The management key is for key
 administration only and must never be mounted in a worker. OpenHands run budgets
 are additional estimates, not a replacement for the provider limit.
 
-Cluster planning uses Claude Haiku 4.5 on OpenRouter and a tool-free remote
-OpenHands conversation. The independent Codex container uses its own ChatGPT
-device login and receives the proposal and source excerpts via loopback.
-No worker has a Kubernetes token. The supervised workstation pilot resolves the same profiles unless given an explicit comparison model.
-The following local review command remains available for supervised use.
+### Automated review in Kubernetes
 
-```bash
-codex login status
-factory/.venv/bin/python factory/run_stage.py architecture_review brief.md \
-  --conversation-id "$(uuidgen)"
-```
+The coordinator and reviewer run in separate containers in the same
+`codex-reviewer` pod. Once the reviewer is signed in, the workflow can
+run with the operator's laptop off and the SSH tunnel closed.
 
-Use a trusted checkout. The CLI runs read-only with approvals disabled, without
-user config, memory, web search or nested agents. Read-only still permits file
-reads. Use a clean checkout without local secrets for untrusted tasks.
-The UUID correlates the report. Codex sessions are ephemeral.
-Capture stdout as JSON. Exit 0 means the review approved, 3 requires changes
-or human input, and 2 pauses on CLI, login, quota or report errors. There is
-no automatic paid fallback. Resolve the cause and rerun with a fresh ID.
-The stage command does not schedule work, retry, or automatically post to Jira.
+1. The coordinator delegates triage and planning to tool-free OpenHands
+   conversations using the configured OpenRouter profiles.
+2. For architecture review, `factory/launcher.py` sends the proposal,
+   previous reports and selected source excerpts to `127.0.0.1:9123/review`.
+   Both containers share the pod's loopback interface.
+3. `factory/review_worker.py` invokes `factory/codex_review.py` in the
+   reviewer container. The headless Codex CLI uses its own ChatGPT login
+   and sends the review prompt to OpenAI. The login persists on the
+   `codex-home` volume. The CLI receives a restricted environment.
+4. The coordinator records the verdict and publishes the result to Jira.
+   If authentication expires or the quota is exhausted, review pauses.
+   There is no automatic switch to a workstation or another provider.
+
+Neither worker receives a Kubernetes service account token. See
+[Headless Codex operations](#headless-codex-operations) for device login
+and [Manual development and testing](#manual-development-and-testing)
+for optional workstation commands.
 
 ## Skills
 
@@ -120,14 +125,9 @@ The runtime uses OpenHands 1.67.0 pinned by image digest. OSV checks for
 batch check found no advisories for the 353 registry packages in `factory/uv.lock`.
 This does not constitute a complete container vulnerability scan.
 
-`factory/stages.json` selects Haiku for triage and planning, Qwen for coding and QA, and
-GPT-6.3 Astra for local Codex reviews. `factory/run_stage.py` runs one explicitly supplied
-stage against the remote runtime, with independent iteration and dollar limits.
-It is not a scheduler and must not be used to retry an interrupted conversation
-blindly: the coordinator must reconcile persisted events before resending input.
-Each stage receives the repository rules and its vendored skill from the trusted
-coordinator checkout. These instructions are guidance, not a security sandbox;
-credential separation and publishing gates must also be enforced in code.
+`factory/stages.json` selects Haiku for triage and planning and GPT-6.3
+Astra for headless Codex reviews. The Qwen profiles for coding and QA
+are reserved for later stages. The automated workflow stops at human approval.
 
 ## Runtime operations
 
@@ -269,78 +269,7 @@ brief and commit first. Local changes are excluded from source excerpts.
 These stages have no shell or editor. Coding and QA still require a separately
 prepared workspace. The coordinator revision does not certify its contents.
 
-```bash
-export LITELLM_LOCAL_MODEL_COST_MAP=True OPENHANDS_SUPPRESS_BANNER=1
-factory/.venv/bin/python factory/run_stage.py planning brief.md \
-  --conversation-id "$(uuidgen)" \
-  --source app/onboarding_jobs.py:209-244 \
-  --source app/adapters/postgres.py:2003-2011 > result.json
-```
-
-Check outcome even when execution_status is finished. Only success exits
-zero. A valid response can still contain factual errors. Review the evidence
-before acting. OpenHands exits 1 on failure and 2 for blocked or needs_input.
-Codex exits 2 when paused and 3 for changes or questions. Reconcile existing
-runs before using a new ID. SDK stuck detection and per-run limits remain on.
-
-Preview a sanitized blocked or failed OpenHands notice with
-`factory/.venv/bin/python factory/publish_report.py SCRUM-1 result.json --failure`.
-Add --publish from the trusted reporter environment after checking the preview.
-This requires a single JSON object. Raw reports, traces and tool responses are
-excluded. Use a reviewed clarification report for needs_input. No automatic
-retry, posting, or issue transition occurs.
-
-## SCRUM-1 native workflow feasibility probe
-
-The opt-in probe uses the pinned SDK's WorkflowContext and TaskManager to
-run a named child from a fixed workflow script. The operator owns the script.
-A tool-free local parent delegates without a parent LLM call. This is separate
-from the deployed OpenHands UI and has no Jira write or coding path.
-
-With OPENROUTER_API_KEY supplied to the inference stages only, run one step
-per process using the same private checkpoint directory each time.
-
-```bash
-export LITELLM_LOCAL_MODEL_COST_MAP=True OPENHANDS_SUPPRESS_BANNER=1
-pilot_dir=$(mktemp -d)
-factory/.venv/bin/python factory/workflow_pilot.py "$pilot_dir"
-```
-
-Inspect the saved result after each step. Only proceed on success or an
-explicit request for one revision. Codex stages use the existing ChatGPT CLI
-login. A failed stage or request for input stops the probe. Do not retry
-against a fresh directory without reconciling prior work. An orphaned
-.started file requires operator investigation. Keep directories private,
-never accept checkpoints from an agent and remove them after investigation.
-
-SDK 1.67.0 lets registered child definitions set distinct models, iteration
-limits and budgets. The dynamic workflow starts fresh tasks and does not
-expose task resumption. It is not a durable Jira subscription. The local
-files demonstrate a handoff across process restarts only. They are not
-replicated or intended for production. The reviewed revision, one-cycle
-revision limit and final human approval stop are pilot code. The standalone probe has no
-Jira approval consumer. SCRUM-1 still requires a human decision in Jira.
-
-Live delegation worked. Qwen returned malformed output or requests for input
-even with a specified React picker. Independent ChatGPT-authenticated Codex
-review of the earlier proposal requested explicit tenant-bound verification
-and denial pending reverification for missing evidence. The test suite
-exercises the revision and approval boundaries with fixtures. No live
-end-to-end approval or restart of a Kubernetes pod was attempted.
-
-For laptop-independent review, use an isolated trusted runner with its own
-checkout, Codex CLI, and private writable persistent CODEX_HOME. Authenticate
-on that runner with `codex login --device-auth` and complete the interactive
-step from a browser. Serialize access to the login, stop on auth failure
-and reauthorize when required. Never share credentials with OpenHands or
-untrusted PR code. For API-key automation the existing adapter would need
-a separate authentication mode and separate billing.
-
-- https://developers.openai.com/codex/auth
-- https://developers.openai.com/codex/noninteractive
-- https://docs.openhands.dev/sdk/guides/agent-dynamic-workflow.md
-
-## Headless Codex and model comparison
+## Headless Codex operations
 
 On a fresh installation authenticate the GitOps-managed reviewer once.
 The existing codex-home claim retains its login across restarts.
@@ -357,32 +286,14 @@ Complete the device prompt privately. Check with the same exec command and
 `codex login status`. Sign out with `codex logout` before retiring this runner.
 Keep pod exec, PVC access and workload administration limited to trusted
 operators. Anyone with these privileges could act as the signed-in user.
-One replica uses a dedicated node-local volume. It survives pod replacement
-on the same node, not loss of the node. There is no inbound service, and
-the reviewer has only public HTTPS and cluster DNS egress. The install step
-checks the pinned Linux x64 package against its SHA-512 before unpacking.
-Update the artifact URL and checksum together.
+The node-local volume survives pod replacement on the same node. Loss of
+that node can require a new login. Only the coordinator's Jira endpoint
+has public ingress. The Codex listener binds to pod loopback. Kubernetes
+network policies apply to the shared pod, including its access to PostgreSQL.
+Only the coordinator container receives the database credentials.
 
-For a fresh comparison use a separate directory per model. Keep the same
-directory and override across steps. Use the existing factory environment
-with the OpenRouter inference key for the OpenHands steps only.
-
-```bash
-export LITELLM_LOCAL_MODEL_COST_MAP=True OPENHANDS_SUPPRESS_BANNER=1
-pilot_dir=$(mktemp -d)
-factory/.venv/bin/python factory/workflow_pilot.py "$pilot_dir" \
-  --model openrouter/anthropic/claude-haiku-4.5 --cluster-review
-```
-
-Each invocation runs one step. The cluster option uses the existing Codex
-review schema and a serialized, tool-disabled review of source excerpts.
-It sends the proposal over stdin and never copies a laptop login to the pod.
-The pilot still runs OpenHands and stores its checkpoints on the operator
-machine. The reviewer itself can run anywhere in the cluster; the supervised
-transport needs a live kubectl connection. An independent trigger and durable
-handoff remain necessary for fully unattended execution. Do not grant the
-OpenHands runtime pod exec credentials. No Jira, PR or deployment action
-is triggered by the pilot.
+The install step checks the pinned Linux x64 package against its SHA-512
+before unpacking. Update the artifact URL and checksum together.
 
 ## Cluster launcher operations
 
@@ -515,3 +426,121 @@ The Jira loop still stops at approval. Codex review uses its separate login.
 The coordinator drops the inference key after profile setup. The supervised
 local delegation experiment still needs its own inference key.
 Keep the backend session key separate from provider credentials.
+
+## Manual development and testing
+
+### Run a workstation Codex review
+
+The following command uses the Codex CLI and ChatGPT login on the machine
+where you launch it. It runs a single review outside the Jira workflow.
+
+```bash
+codex login status
+factory/.venv/bin/python factory/run_stage.py architecture_review brief.md \
+  --conversation-id "$(uuidgen)"
+```
+
+Use a trusted checkout. The CLI runs read-only with approvals disabled, without
+user config, memory, web search or nested agents. Read-only still permits file
+reads. Use a clean checkout without local secrets for untrusted tasks.
+The UUID correlates the report. Codex sessions are ephemeral.
+Capture stdout as JSON. Exit 0 means the review approved, 3 requires changes
+or human input, and 2 pauses on CLI, login, quota or report errors. There is
+no automatic paid fallback. Resolve the cause and rerun with a fresh ID.
+The stage command does not schedule work, retry, or automatically post to Jira.
+
+### Run one OpenHands planning stage
+
+This command uses the configured remote runtime and the trusted workstation
+checkout. Set `OPENHANDS_RUNTIME_URL` and `OPENHANDS_RUNTIME_API_KEY` first.
+
+```bash
+export LITELLM_LOCAL_MODEL_COST_MAP=True OPENHANDS_SUPPRESS_BANNER=1
+factory/.venv/bin/python factory/run_stage.py planning brief.md \
+  --conversation-id "$(uuidgen)" \
+  --source app/onboarding_jobs.py:209-244 \
+  --source app/adapters/postgres.py:2003-2011 > result.json
+```
+
+Check outcome even when execution_status is finished. Only success exits
+zero. A valid response can still contain factual errors. Review the evidence
+before acting. OpenHands exits 1 on failure and 2 for blocked or needs_input.
+Codex exits 2 when paused and 3 for changes or questions. Reconcile existing
+runs before using a new ID. SDK stuck detection and per-run limits remain on.
+
+Preview a sanitized blocked or failed OpenHands notice with
+`factory/.venv/bin/python factory/publish_report.py SCRUM-1 result.json --failure`.
+Add --publish from the trusted reporter environment after checking the preview.
+This requires a single JSON object. Raw reports, traces and tool responses are
+excluded. Use a reviewed clarification report for needs_input. No automatic
+retry, posting, or issue transition occurs.
+
+### SCRUM-1 workflow experiment
+
+`factory/workflow_pilot.py` is a repeatable comparison using a fixed SCRUM-1
+brief and source ranges. It lets an operator compare models or SDK delegation
+without changing a live ticket. The Phase 1 coordinator uses `jira_events.py`
+and `launcher.py` and never invokes the pilot.
+
+The opt-in probe uses the pinned SDK's WorkflowContext and TaskManager to
+run a named child from a fixed workflow script. The operator owns the script.
+A tool-free local parent delegates without a parent LLM call. This is separate
+from the deployed OpenHands UI and has no Jira write or coding path.
+
+Provide `OPENROUTER_API_KEY` for the OpenHands steps. Without a model
+override, the pilot also needs `OPENHANDS_RUNTIME_URL` and
+`OPENHANDS_RUNTIME_API_KEY` to resolve the configured profile. Create the
+private checkpoint directory once and repeat only the Python command to
+advance one step at a time.
+
+```bash
+export LITELLM_LOCAL_MODEL_COST_MAP=True OPENHANDS_SUPPRESS_BANNER=1
+pilot_dir=$(mktemp -d)
+factory/.venv/bin/python factory/workflow_pilot.py "$pilot_dir"
+```
+
+Inspect the saved result after each step. Only proceed on success or an
+explicit request for one revision. Codex stages use the existing ChatGPT CLI
+login. A failed stage or request for input stops the probe. Do not retry
+against a fresh directory without reconciling prior work. An orphaned
+.started file requires operator investigation. Keep directories private,
+never accept checkpoints from an agent and remove them after investigation.
+
+SDK 1.67.0 lets registered child definitions set distinct models, iteration
+limits and budgets. The dynamic workflow starts fresh tasks and does not
+expose task resumption. It is not a durable Jira subscription. The local
+files demonstrate a handoff across process restarts only. They are not
+replicated or intended for production. The reviewed revision, one-cycle
+revision limit and final human approval stop are pilot code. The probe stops at the approval boundary and cannot consume Jira replies.
+
+Live delegation worked. Qwen returned malformed output or requests for input
+even with a specified React picker. Independent ChatGPT-authenticated Codex
+review of the earlier proposal requested explicit tenant-bound verification
+and denial pending reverification for missing evidence. The test suite
+exercises the revision and approval boundaries with fixtures. No live
+end-to-end approval or restart of a Kubernetes pod was attempted.
+
+- https://developers.openai.com/codex/auth
+- https://developers.openai.com/codex/noninteractive
+- https://docs.openhands.dev/sdk/guides/agent-dynamic-workflow.md
+
+### Compare models with the cluster reviewer
+
+For a fresh comparison use a separate directory per model. Keep the same
+directory and override across steps. Use the existing factory environment
+with the OpenRouter inference key for the OpenHands steps only.
+
+```bash
+export LITELLM_LOCAL_MODEL_COST_MAP=True OPENHANDS_SUPPRESS_BANNER=1
+pilot_dir=$(mktemp -d)
+factory/.venv/bin/python factory/workflow_pilot.py "$pilot_dir" \
+  --model openrouter/anthropic/claude-haiku-4.5 --cluster-review
+```
+
+Each invocation runs one step. The cluster option uses the existing Codex
+review schema and a serialized, tool-disabled review of source excerpts.
+It sends the proposal over stdin and never copies a laptop login to the pod.
+With `--cluster-review`, only the Codex step uses the cluster. The pilot
+still runs OpenHands and stores its files on the operator machine. It uses
+`kubectl exec` through the operator tunnel. Keep the tunnel open during
+manual cluster reviews and avoid concurrent use of the automated reviewer.

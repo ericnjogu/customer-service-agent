@@ -49,6 +49,7 @@ def failure_notice(result):
 
 
 def render(report):
+    """Validate the action and attribution and build a formatted Jira document."""
     stage = report["stage"]
     if stage not in SKILLS:
         raise ValueError("Unknown stage")
@@ -65,6 +66,7 @@ def render(report):
         raise ValueError("Unknown engine")
 
     def paragraph(text, mark=None):
+        """Wrap a text node in a Jira paragraph with an optional formatting mark."""
         node = {"type": "text", "text": text}
         if mark:
             node["marks"] = [{"type": mark}]
@@ -105,6 +107,7 @@ def render(report):
 
 
 def publish(client, issue, report, account):
+    """Verify the reporting identity and reuse a matching run comment before posting."""
     if not re.fullmatch(r"SCRUM-[1-9][0-9]*", issue):
         raise ValueError("Expected a SCRUM issue key")
     body = render(report)
@@ -130,6 +133,7 @@ def publish(client, issue, report, account):
 
 
 def reporter_client(*, transport=None):
+    """Exchange service account credentials for a Jira client scoped to the configured site."""
     cloud = UUID(os.environ["JIRA_CLOUD_ID"])
     with httpx.Client(timeout=30, transport=transport) as auth:
         response = (

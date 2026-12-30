@@ -1,0 +1,19 @@
+{{- if .Values.coordinator.manageBundle }}
+{{- if not .Values.coordinator.enabled }}{{ fail "Managed bundle requires the coordinator" }}{{ end }}
+{{- $source := required "Generate the factory source bundle first" (.Files.Get "files/bundle/source.tar.gz") }}
+{{- $deps := required "Missing factory dependency lock" (.Files.Get "files/bundle/requirements.txt") }}
+{{- $revision := required "Missing factory revision" (.Files.Get "files/bundle/revision") }}
+{{- if gt (add (len $source) (len $deps) (len $revision)) 1048576 }}{{ fail "Factory bundle exceeds ConfigMap capacity" }}{{ end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.coordinator.bundle }}
+  annotations:
+    argocd.argoproj.io/sync-options: ServerSideApply=true
+    argocd.argoproj.io/sync-wave: "-1"
+binaryData:
+  source.tar.gz: {{ $source | b64enc | quote }}
+data:
+  revision: {{ $revision | quote }}
+  requirements.txt: {{ $deps | quote }}
+{{- end }}

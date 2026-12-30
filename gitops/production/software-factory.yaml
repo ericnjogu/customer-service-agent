@@ -1,0 +1,21 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: software-factory
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "20"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ericnjogu/customer-service-agent.git
+    targetRevision: deploy/production
+    path: helm/software-factory
+    helm:
+      valueFiles: [values-launcher.yaml, values-production.yaml]
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: software-factory
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true]

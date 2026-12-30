@@ -1,5 +1,37 @@
 # Production secrets
 
+## Software factory credentials
+
+The operator-managed `software-factory.enc.yaml` is excluded from Git. It contains encrypted credentials for separate
+Secrets in the `software-factory` namespace. Edit it securely with:
+
+```bash
+SOPS_AGE_KEY_FILE="$PWD/local-docs/production-age-key" \
+  sops edit gitops/production/secrets/software-factory.enc.yaml
+```
+
+Replace `OPENROUTER_API_KEY` under `openrouter-inference` and
+`OPENROUTER_MANAGEMENT_API_KEY` under `openrouter-management`. Save and close
+the editor; SOPS encrypts the values on disk. Do not paste credentials into shell
+commands. The inference key should have the agreed $5/day provider limit.
+
+GitOps creates the namespace at wave 5 and the factory Application at wave 20.
+On a fresh cluster, provision the Secrets separately before starting the factory.
+Existing installations reuse their Secrets. Keep a secure backup of the encrypted
+file and store the decryption key separately.
+Only the credential-management component may receive the management Secret;
+coding agents must not receive it. The management key is not mounted in a workload.
+The runtime's separate `openhands-runtime` Secret holds `SESSION_API_KEY`; it
+authenticates the agent-server API. Restart the runtime after rotating this key.
+The `ghcr-pull` template copies the production registry pull credential for the
+private UI image. It is an image-pull Secret, never mounted into a container.
+Rotate both encrypted copies when the registry credential changes.
+
+The coordinator uses `factory-jira-reporter` with `JIRA_OAUTH_CLIENT_ID`,
+`JIRA_OAUTH_CLIENT_SECRET`, `JIRA_CLOUD_ID` and `JIRA_FACTORY_ACCOUNT_ID`.
+The Jira site is `https://ristoh.atlassian.net` and the project is SCRUM.
+The legacy `jira-credentials` Secret is not mounted by the coordinator.
+
 Commit only SOPS-encrypted `SopsSecret` resources in this directory. The production
 age private key is never stored in Git. Bootstrap it as follows after installing the
 operator namespace:

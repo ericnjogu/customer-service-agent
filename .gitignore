@@ -32,3 +32,4 @@ private/
 gitops/production/secrets/production-secrets.yaml
 helm/openbao-platform/charts/
 infra/openbao/secrets.yaml
+gitops/production/secrets/software-factory.enc.yaml

@@ -5,5 +5,6 @@ ui:
 reviewer:
   cpuLimit: 900m
 coordinator:
+  webhookHost: factory.ristoh.co.ke
   manageBundle: true
   bundle: factory-bundle-gitops

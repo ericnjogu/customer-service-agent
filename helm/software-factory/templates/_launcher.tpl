@@ -20,11 +20,25 @@
       PY
       {{- end }}
       unset OPENROUTER_API_KEY
-      exec python -u factory/launcher.py
+      exec python -u factory/jira_events.py
+  ports:
+    - {name: jira-http, containerPort: 8081}
+  readinessProbe:
+    httpGet: {path: /health, port: jira-http}
+  livenessProbe:
+    httpGet: {path: /health, port: jira-http}
+    initialDelaySeconds: 60
+    failureThreshold: 6
   envFrom:
     - secretRef: {name: factory-jira-reporter}
     - secretRef: {name: openrouter-inference}
   env:
+    - name: FACTORY_DATABASE_URL
+      valueFrom:
+        secretKeyRef: {name: factory-webhook, key: FACTORY_DATABASE_URL}
+    - name: JIRA_WEBHOOK_SECRET
+      valueFrom:
+        secretKeyRef: {name: factory-webhook, key: JIRA_WEBHOOK_SECRET}
     - name: OPENHANDS_RUNTIME_API_KEY
       valueFrom:
         secretKeyRef: {name: openhands-runtime, key: SESSION_API_KEY}

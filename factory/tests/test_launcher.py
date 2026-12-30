@@ -49,7 +49,6 @@ def test_reply_must_be_authorized_current_and_explicit():
 
 @pytest.mark.parametrize("interrupt", [False, True])
 def test_durable_jira_roundtrip(tmp_path, monkeypatch, interrupt):
-    monkeypatch.setattr(launcher, "ROOT", tmp_path)
     for k, v in dict(FACTORY_APPROVER="owner", JIRA_FACTORY_ACCOUNT_ID="factory").items():
         monkeypatch.setenv(k, v)
     fields = {"summary": "Test", "status": {"name": launcher.READY}}
@@ -59,14 +58,7 @@ def test_durable_jira_roundtrip(tmp_path, monkeypatch, interrupt):
 
     def handler(req):
         path = req.url.path
-        if path.endswith("search/jql"):
-            issues = (
-                [{"key": "SCRUM-1", "fields": fields}]
-                if fields["status"]["name"] == launcher.READY
-                else []
-            )
-            data = {"issues": issues}
-        elif path.endswith("myself"):
+        if path.endswith("myself"):
             data = {"accountId": "factory"}
         elif path.endswith("comment"):
             if req.method == "POST":
@@ -93,7 +85,7 @@ def test_durable_jira_roundtrip(tmp_path, monkeypatch, interrupt):
                     ]
                 }
         else:
-            data = {"fields": fields}
+            data = {"fields": fields, "key": "SCRUM-1"}
         return httpx.Response(200, json=data)
 
     monkeypatch.setattr(launcher, "opted_in", lambda *a: True)
@@ -110,15 +102,17 @@ def test_durable_jira_roundtrip(tmp_path, monkeypatch, interrupt):
     with httpx.Client(
         base_url="https://example.org", transport=httpx.MockTransport(handler)
     ) as client:
+        path = tmp_path / "SCRUM-1.json"
 
-        def poll():
-            launcher.poll(client, "revision", True)
+        def deliver():
+            state = json.loads(path.read_text()) if path.exists() else None
+            for checkpoint in launcher.process_issue(client, "SCRUM-1", "revision", state):
+                path.write_text(json.dumps(checkpoint))
 
         if interrupt:
             with pytest.raises(KeyboardInterrupt):
-                poll()
-        for _ in range(8):
-            poll()
+                deliver()
+        deliver()
         if interrupt:
             assert calls == ["triage"]
             assert transitions[-1] == launcher.BLOCK
@@ -129,8 +123,8 @@ def test_durable_jira_roundtrip(tmp_path, monkeypatch, interrupt):
         path = tmp_path / "SCRUM-1.json"
         state = json.loads(path.read_text())
         replies.append(comment("Approve " + state["run"]))
-        poll()
-        poll()
+        deliver()
+        deliver()
         assert json.loads(path.read_text())["phase"] == "closed"
         assert transitions[-1] == "To Do"
         assert len(replies) == 5

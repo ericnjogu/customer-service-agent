@@ -23,6 +23,7 @@ reviewer:
 coordinator:
   enabled: false
   active: false
+  webhookHost: ""
   manageBundle: false
   bundle: factory-bundle
   approver: "712020:8b5178b3-ec3d-455e-8d37-d9df7925925e"

@@ -60,7 +60,10 @@ pre-push hook still applies to developer pushes; no bypass has been introduced.
 
 ## Current rollout state
 
-The cluster launcher polls Jira every 60 seconds between work batches.
+Phase 1 uses signed Jira webhooks. The coordinator reads the affected issue
+from Jira on demand. It never schedules project scans. OpenHands WorkflowContext
+delegates triage and planning to the existing remote runtime through a task
+adapter. The coordinator retains the approval rules and calls Codex separately.
 Move a SCRUM issue to **Ready for agent** with the configured approver account.
 Only opt in issues suitable for sending to the configured model providers.
 The brief includes the summary, description and up to 4,000 trailing characters
@@ -160,7 +163,7 @@ The browser stores the backend connection locally, so use a trusted browser
 profile. Do not manually launch work in the factory workspace while a
 coordinator-managed issue is running.
 
-Pause Jira consumption by setting `coordinator.active: false` in the
+Pause job execution while continuing to accept signed deliveries by setting `coordinator.active: false` in the
 production values. To stop the runtime too, set `runtime.replicas: 0` after
 work drains. Argo CD self-healing reverts manual scaling.
 
@@ -315,7 +318,7 @@ limits and budgets. The dynamic workflow starts fresh tasks and does not
 expose task resumption. It is not a durable Jira subscription. The local
 files demonstrate a handoff across process restarts only. They are not
 replicated or intended for production. The reviewed revision, one-cycle
-revision limit and final human approval stop are pilot code. There is no
+revision limit and final human approval stop are pilot code. The standalone probe has no
 Jira approval consumer. SCRUM-1 still requires a human decision in Jira.
 
 Live delegation worked. Qwen returned malformed output or requests for input
@@ -407,15 +410,85 @@ the original reviewer CPU allowance. Total limits are 3 CPU and 4002 MiB.
 For a local-only UI, disable ui.enabled and restore reviewer.cpuLimit to "1".
 During initial adoption the reviewer must release 100m before the UI can start.
 
-The factory-work PVC holds sensitive checkpoints at /work/runs and cached
-dependencies. Restrict access like Jira data. The separate codex-home PVC
-remains private to the reviewer container. Both are node-local; no cross-node
-failover is implied. A completed result is saved before publishing. Reports
-deduplicate by service account and run ID. An interrupted model run stops for
-reconciliation. Inspect its conversation before retrying. To repeat a closed
-issue, take it out of Ready for agent, pause consumption and archive its
-checkpoint outside /work/runs, then opt in again after resuming. Never remove
-a checkpoint to bypass an unanswered decision.
+### Phase 1 webhook cutover
+
+Before merging the delivery change, drain the previous launcher and resolve
+waiting runs where possible. Create a dedicated login and database on the
+existing production PostgreSQL cluster using an administrator connection.
+Use `psql` with a secure interactive password prompt.
+
+```sql
+CREATE ROLE factory_runner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+\password factory_runner
+CREATE DATABASE software_factory OWNER factory_runner;
+REVOKE ALL ON DATABASE software_factory FROM PUBLIC;
+```
+
+Check that the role has no access to customer tables or inherited grants.
+The coordinator installs its tables and PgQueuer in this database on startup.
+Use the primary service directly for PostgreSQL notifications.
+
+Create a private SOPS-managed Secret named `factory-webhook` in
+`software-factory` before rollout. Keep it outside the public delivery bundle.
+Only the coordinator container needs these keys.
+
+- `FACTORY_DATABASE_URL` — `postgresql://factory_runner:<encoded-password>@production-postgres-rw.customer-service-production.svc:5432/software_factory?sslmode=require`
+- `JIRA_WEBHOOK_SECRET` — a dedicated random signing secret, also entered
+  in the Jira webhook configuration. Keep the existing Jira OAuth credentials.
+
+Point `coordinator.webhookHost` (proposed default `factory.ristoh.co.ke`) at
+the production Traefik ingress. Verify DNS, TLS issuance and an unsigned POST
+returning 401. Only the exact webhook path is exposed. Verify that Traefik and
+the database pods match the network policy selectors. Canvas stays private.
+
+In [Jira Cloud webhooks](https://developer.atlassian.com/cloud/jira/platform/webhooks/)
+register `https://factory.ristoh.co.ke/webhooks/jira` with the signing secret,
+JQL `project = SCRUM`, request body enabled and events for issue creation,
+issue updates and new comments. Include comments on Needs input issues.
+The receiver verifies the raw body signature and deduplicates by
+`X-Atlassian-Webhook-Identifier`. It ignores other projects and factory
+events. The event and queue job commit together before acknowledgement.
+Approval authority comes from Jira's current issue, changelog and comments.
+
+Start with `coordinator.active: false` for a staged rollout. Confirm a signed
+test delivery appears once in `jira_events` before enabling processing.
+Review any accumulated work first. On restart, legacy /work/runs/SCRUM-*.json
+checkpoints are imported only for missing rows. Protect that PVC like Jira
+data. PostgreSQL owns subsequent checkpoints. A revision mismatch stops
+progress for operator review. The separate codex-home PVC stays private.
+
+### Recovery
+
+PgQueuer wakes on database notifications and checks queued work locally
+after a timeout. Transient processing failures get up to five attempts with
+exponential backoff. Exhausted jobs are held. An interrupted paid stage
+requires investigation to avoid duplicate charges. Check OpenHands and Jira
+before taking action. Check for lag and failures in the factory database.
+
+```sql
+SELECT issue_key, received_at, attempts, last_error
+FROM jira_events WHERE completed_at IS NULL ORDER BY received_at;
+SELECT key, stage, phase, updated_at FROM workflow_runs ORDER BY updated_at DESC;
+```
+
+If delivery never reached PostgreSQL, there is no scheduled reconciliation.
+Check Jira delivery logs and replay the affected key after correcting the
+cause. Use the same command for a held job. This creates a fresh event and
+preserves the original failure record. Closed runs stay closed. A replay
+cannot override an approval, blocked run or stale revision.
+
+```bash
+kubectl -n software-factory exec deployment/codex-reviewer -c coordinator -- \
+  bash -ec 'cd /tmp/repo
+    export PYTHONPATH="/work/$(sha256sum /bundle/requirements.txt | cut -d" " -f1)"
+    python factory/jira_events.py --replay SCRUM-1'
+```
+
+For local verification set `FACTORY_TEST_DSN` to a disposable PostgreSQL 16
+database named `software_factory` and run
+`uv run --project factory pytest -c factory/pyproject.toml factory/tests -q`.
+The integration test creates and drops its own schema. Jira and model calls
+are mocked.
 
 ### Canvas model configuration
 
@@ -427,7 +500,7 @@ Qwen is available for manual selection. Reserve these profile names for Helm.
 A restart reapplies the configured default. Removing a name from the overlay
 does not delete it from the server. After rotating the inference Secret,
 restart the coordinator to refresh the connection. Profile setup errors are
-logged and do not prevent Jira polling.
+logged and do not prevent webhook intake.
 
 Canvas uses the active profile for interactive chats. For automation, set
 `profile` in `factory/stages.json` to a key in `coordinator.canvasProfiles.models`.

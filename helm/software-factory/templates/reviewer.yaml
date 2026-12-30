@@ -17,9 +17,25 @@ spec:
   podSelector:
     matchLabels: {app: codex-reviewer}
   policyTypes: [Ingress, Egress]
+{{- if and .Values.coordinator.enabled .Values.coordinator.webhookHost }}
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+      ports: [{protocol: TCP, port: 8081}]
+{{- else }}
   ingress: []
+{{- end }}
   egress:
 {{- if .Values.coordinator.enabled }}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: customer-service-production}
+          podSelector:
+            matchLabels: {cnpg.io/cluster: production-postgres}
+      ports: [{protocol: TCP, port: 5432}]
     - to:
         - podSelector:
             matchLabels: {app: openhands-runtime}
@@ -51,7 +67,7 @@ spec:
 {{- end }}
 {{- end }}
     spec:
-      terminationGracePeriodSeconds: 10
+      terminationGracePeriodSeconds: 60
       automountServiceAccountToken: false
       enableServiceLinks: false
       nodeSelector: {kubernetes.io/arch: amd64}

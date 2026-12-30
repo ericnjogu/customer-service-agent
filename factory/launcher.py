@@ -3,14 +3,13 @@
 import json
 import os
 import re
-import time
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
-from publish_report import publish, reporter_client
+from publish_report import publish
 
-ROOT = Path("/work/runs")
 READY = "Ready for agent"
 WAIT = "Needs input"
 BLOCK = "Agent blocked"
@@ -19,7 +18,6 @@ STATES = {
     "planning": "Agent planning",
     "architecture_review": "Agent review",
 }
-SEARCH = "project = SCRUM AND status = 'Ready for agent' ORDER BY updated ASC"
 
 
 def text(node):
@@ -29,12 +27,6 @@ def text(node):
         return node["text"]
     sep = " " if node.get("type") == "paragraph" else "\n"
     return sep.join(text(n) for n in node.get("content", [])).strip()
-
-
-def save(path, state):
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(state))
-    temp.replace(path)
 
 
 def get(client, path, **params):
@@ -118,8 +110,37 @@ def execute(state):
             }[result["verdict"]],
             "report": result,
         }
-    settings = stage_config(stage)
-    return remote(stage, context, UUID(state["run"]), settings, "HEAD", state.get("ranges", []))
+    from openhands.tools.workflow import WorkflowContext
+
+    if stage not in {"triage", "planning"}:
+        raise ValueError("Autonomous stage is disabled")
+
+    # WorkflowContext's default manager creates local children. Supply its
+    # task-starter protocol so children retain server-side profiles and limits.
+    class RemoteTasks:
+        def start_task(self, prompt, subagent_type, **kwargs):
+            if subagent_type != stage:
+                raise ValueError("Unexpected subagent")
+            result = remote(
+                stage,
+                prompt,
+                UUID(state["run"]),
+                stage_config(stage),
+                "HEAD",
+                state.get("ranges", []),
+            )
+            return SimpleNamespace(result=json.dumps(result), error=None)
+
+        def close(self):
+            pass
+
+    import asyncio
+
+    workflow = WorkflowContext(None, max_concurrency=1, manager=RemoteTasks())
+    try:
+        return json.loads(asyncio.run(workflow.run_agent(context, subagent_type=stage)))
+    finally:
+        workflow.close()
 
 
 def summarize(state, result):
@@ -182,14 +203,15 @@ def advance(state):
         state.update(stage=stage, phase="ready", target=STATES[stage], run=str(uuid4()))
 
 
-def tick(client, path, actor, account, revision):
-    state = json.loads(path.read_text())
+def tick(client, state, actor, account, revision):
     key = state["key"]
     phase = state["phase"]
     if phase == "closed":
         return
     issue = get(client, "issue/" + key, fields="status,summary,description")
     fields = issue["fields"]
+    if issue["key"] != key:
+        raise ValueError("Jira issue moved")
     status = fields["status"]["name"]
     if state["revision"] != revision or state["brief"] != brief_for(key, fields):
         print(key, "stale revision or issue; operator required")
@@ -200,7 +222,7 @@ def tick(client, path, actor, account, revision):
             return
         transition(client, key, state["target"])
     state["previous"] = state["target"]
-    save(path, state)
+    yield state
     if phase == "done":
         state["phase"] = "closed"
     elif phase == "waiting":
@@ -232,7 +254,7 @@ def tick(client, path, actor, account, revision):
     else:
         if phase == "ready":
             state["phase"] = "started"
-            save(path, state)
+            yield state
             print(key, state["stage"], state["run"], "started")
             try:
                 result = execute(state)
@@ -245,7 +267,7 @@ def tick(client, path, actor, account, revision):
             state["message"] = summarize(state, result)
             state["history"].append(result)
             state["phase"] = "publish"
-            save(path, state)
+            yield state
             return
         if phase != "publish":
             raise ValueError("Invalid phase")
@@ -254,7 +276,7 @@ def tick(client, path, actor, account, revision):
         if state["stage"] == "planning":
             state["source"] = state["run"]
         advance(state)
-    save(path, state)
+    yield state
     print(key, state["phase"], state["target"])
 
 
@@ -262,78 +284,53 @@ def brief_for(key, fields):
     return key + " " + fields["summary"] + "\n" + text(fields.get("description"))
 
 
-def poll(client, revision, active):
-    account = os.environ["JIRA_FACTORY_ACCOUNT_ID"]
+def process_issue(client, key, revision, state=None):
+    """Yield checkpoints. The caller must commit each before advancing."""
     actor = os.environ["FACTORY_APPROVER"]
-    if actor == account or get(client, "myself")["accountId"] != account:
+    account = os.environ["JIRA_FACTORY_ACCOUNT_ID"]
+    if not re.fullmatch("SCRUM-[1-9][0-9]*", key):
+        raise ValueError("Unexpected project")
+    if not actor or actor == account or get(client, "myself")["accountId"] != account:
         raise ValueError("Unexpected identity")
-    items = (
-        client.post(
-            "search/jql",
-            json={"jql": SEARCH, "fields": ["summary", "description"], "maxResults": 50},
-        )
-        .raise_for_status()
-        .json()["issues"]
-    )
-    if not active:
-        print("read-only Jira check; queued", len(items))
-        return
-    if not actor:
-        raise ValueError("Missing approver")
-    for issue in items:
-        key = issue["key"]
-        if not re.fullmatch("SCRUM-[1-9][0-9]*", key):
-            continue
-        path = ROOT / (key + ".json")
-        if path.exists() or not opted_in(client, key, actor):
-            continue
-        brief = brief_for(key, issue["fields"])
+    if state is None:
+        issue = get(client, "issue/" + key, fields="status,summary,description")
+        fields = issue["fields"]
+        if (
+            issue["key"] != key
+            or fields["status"]["name"] != READY
+            or not opted_in(client, key, actor)
+        ):
+            return
+        brief = brief_for(key, fields)
         if len(brief) > 12000:
-            print(key, "brief too long")
-            continue
+            raise ValueError("Issue too long")
         prior = [
             text(c["body"])
             for c in entries(client, f"issue/{key}/comment", "comments")
             if c["author"]["accountId"] == actor
         ]
-        save(
-            path,
-            dict(
-                answers="\n".join(prior)[-4000:],
-                key=key,
-                revision=revision,
-                review_model=json.loads(Path(__file__).with_name("stages.json").read_text())[
-                    "architecture_review"
-                ]["model"],
-                stage="triage",
-                previous=READY,
-                target=STATES["triage"],
-                phase="ready",
-                brief=brief,
-                history=[],
-                run=str(uuid4()),
-                revisions=0,
-                answers_count=0,
-            ),
+        state = dict(
+            answers="\n".join(prior)[-4000:],
+            key=key,
+            revision=revision,
+            review_model=json.loads(Path(__file__).with_name("stages.json").read_text())[
+                "architecture_review"
+            ]["model"],
+            stage="triage",
+            previous=READY,
+            target=STATES["triage"],
+            phase="ready",
+            brief=brief,
+            history=[],
+            run=str(uuid4()),
+            revisions=0,
+            answers_count=0,
         )
-    for path in sorted(ROOT.glob("SCRUM-*.json")):
-        try:
-            tick(client, path, actor, account, revision)
-        except Exception as exc:
-            print(path.stem, "paused", type(exc).__name__)
+        yield state
 
-
-if __name__ == "__main__":
-    ROOT.mkdir(mode=0o700, exist_ok=True)
-    revision = Path("/bundle/revision").read_text().strip()
-    active = os.environ.get("FACTORY_ACTIVE") == "true"
-    print("factory launcher", revision[:12], "active", active)
-    while True:
-        try:
-            with reporter_client() as client:
-                poll(client, revision, active)
-                if active:
-                    print("Jira poll complete")
-        except Exception as exc:
-            print("poll failed", type(exc).__name__)
-        time.sleep(60)
+    # Drain internal transitions immediately. A human response starts a new job.
+    while state["phase"] != "closed":
+        before = state["phase"]
+        yield from tick(client, state, actor, account, revision)
+        if state["phase"] == before:
+            return

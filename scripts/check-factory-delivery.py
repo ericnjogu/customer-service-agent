@@ -44,7 +44,23 @@ for cluster_ui in (False, True):
         expected.add("openhands-ui")
         ui = deployments["openhands-ui"]["template"]["spec"]
         assert "-factory-ui@sha256:" in ui["containers"][0]["image"]
-        assert not any(doc["kind"] == "Ingress" for doc in manifests)
+    (ingress,) = [doc["spec"] for doc in manifests if doc["kind"] == "Ingress"]
+    (rule,) = ingress["rules"]
+    assert rule["host"] == "factory.ristoh.co.ke" == ingress["tls"][0]["hosts"][0]
+    assert rule["http"]["paths"] == [
+        {
+            "path": "/webhooks/jira",
+            "pathType": "Exact",
+            "backend": {"service": {"name": "factory-webhook", "port": {"number": 8081}}},
+        }
+    ]
+    service = next(
+        doc["spec"]
+        for doc in manifests
+        if doc["kind"] == "Service" and doc["metadata"]["name"] == "factory-webhook"
+    )
+    assert service["selector"] == {"app": "codex-reviewer"}
+    assert service["ports"] == [{"port": 8081, "targetPort": "jira-http"}]
     assert deployments.keys() == expected
     pod = deployments["codex-reviewer"]["template"]["spec"]
     assert {c["name"] for c in pod["containers"]} == {"coordinator", "reviewer"}
@@ -54,7 +70,12 @@ for cluster_ui in (False, True):
     )
     archive = base64.b64decode(bundle["binaryData"]["source.tar.gz"])
     with tarfile.open(fileobj=io.BytesIO(archive)) as files:
-        assert {"factory/launcher.py", "factory/stages.json", "AGENTS.md"} <= set(files.getnames())
+        assert {
+            "factory/jira_events.py",
+            "factory/launcher.py",
+            "factory/stages.json",
+            "AGENTS.md",
+        } <= set(files.getnames())
     for key in ("requests.cpu", "requests.memory", "limits.cpu", "limits.memory"):
         scope, resource = key.split(".")
         total = 0

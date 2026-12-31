@@ -2,11 +2,15 @@
 
 import base64
 import io
+import json
 import subprocess
+import sys
 import tarfile
+from importlib.metadata import version
 from pathlib import Path
 
 import yaml
+from packaging.version import Version
 
 
 def quantity(value):
@@ -25,6 +29,17 @@ root = Path("gitops/production")
 app = yaml.safe_load((root / "software-factory.yaml").read_text())
 source = app["spec"]["source"]
 chart = Path(source["path"])
+server = yaml.safe_load((chart / "Chart.yaml").read_text())["appVersion"]
+for package in ("openhands-sdk", "openhands-tools"):
+    assert version(package) == server, f"{package} must match Agent Server {server}"
+if len(sys.argv) > 1:
+    defaults = json.loads(Path(sys.argv[1]).read_text())
+    minimum = defaults["compatibility"]["minimumAgentServer"]
+    assert Version(server) >= Version(minimum), (
+        f"Canvas requires Agent Server >= {minimum}, chart specifies {server}"
+    )
+    print(f"Agent Server {server} meets Canvas minimum {minimum}")
+
 quota = next(
     doc["spec"]["hard"]
     for doc in yaml.safe_load_all((root / "software-factory-namespace.yaml").read_text())
@@ -40,6 +55,8 @@ for cluster_ui in (False, True):
     deployments = {
         doc["metadata"]["name"]: doc["spec"] for doc in manifests if doc["kind"] == "Deployment"
     }
+    runtime = deployments["openhands-runtime"]["template"]["spec"]["containers"][0]
+    assert runtime["image"].startswith(f"ghcr.io/openhands/agent-server:{server}-python@sha256:")
     expected = {"codex-reviewer", "openhands-runtime"}
     if cluster_ui:
         expected.add("openhands-ui")

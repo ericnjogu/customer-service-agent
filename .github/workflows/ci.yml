@@ -38,7 +38,6 @@ jobs:
           chart=helm/software-factory
           bash scripts/factory-bundle.sh "$chart/files/bundle" --gitops
           helm lint "$chart" -f "$chart/values-launcher.yaml" -f "$chart/values-production.yaml"
-          uv run --project factory python scripts/check-factory-delivery.py
       - run: helm template software-factory helm/software-factory > /tmp/software-factory.yaml
       - name: Build patched OpenHands UI
         run: docker build -t factory-ui:test factory/ui
@@ -56,6 +55,11 @@ jobs:
           done
           docker logs factory-ui
           exit 1
+
+      - name: Check Canvas compatibility and production delivery
+        run: |
+          docker cp factory-ui:/opt/canvas/config/defaults.json "$RUNNER_TEMP/canvas-defaults.json"
+          uv run --project factory python scripts/check-factory-delivery.py "$RUNNER_TEMP/canvas-defaults.json"
 
   application:
     runs-on: ubuntu-latest

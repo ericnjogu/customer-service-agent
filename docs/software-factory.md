@@ -114,16 +114,17 @@ without such a report is an error; raw event traces and model reasoning are not
 tracker reports. Automated recovery, durable outcome publishing and credit
 failure handling still require coordinator implementation.
 
-The UI image has been built and tested locally against the authenticated
-production runtime. Production serves it through a private ClusterIP Service. The UI can connect
-to runtime settings, profiles and model APIs; its automation endpoints return
-404 until the separate automation integration is deployed.
+Canvas 1.60.0 requires Agent Server 1.71.1 or later. The chart pins
+1.73.1 by digest, matching the version recommended in Canvas's
+`config/defaults.json`. The coordinator SDK and tools use that same server
+version. CI compares the built UI's minimum with the deployment chart and
+checks the installed SDK and tools. A successful UI page load alone does
+not verify backend compatibility.
 
-The runtime uses OpenHands 1.67.0 pinned by image digest. OSV checks for
-`openhands-sdk`, `openhands-agent-server`, `openhands-tools` and
-`openhands-workspace` returned no advisories on 2026-12-09. An additional OSV
-batch check found no advisories for the 353 registry packages in `factory/uv.lock`.
-This does not constitute a complete container vulnerability scan.
+After a runtime upgrade, restart the runtime port-forward and reconnect
+Canvas using the existing backend URL and session key. Verify the backend
+appears connected and existing conversations open. The separate automation
+service is outside this deployment.
 
 `factory/stages.json` selects Haiku for triage and planning and GPT-6.3
 Astra for headless Codex reviews. The Qwen profiles for coding and QA

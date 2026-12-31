@@ -23,7 +23,9 @@ The coordinator and reviewer run in separate containers in the same
 run with the operator's laptop off and the SSH tunnel closed.
 
 1. The coordinator delegates triage and planning to tool-free OpenHands
-   conversations using the configured OpenRouter profiles.
+   conversations using the configured OpenRouter profiles. The coordinator
+   supplies source reads, related Jira evidence and approved attachment summaries.
+   A clarification request goes to the headless adviser before human escalation.
 2. For architecture review, `factory/launcher.py` sends the proposal,
    previous reports and selected source excerpts to `127.0.0.1:9123/review`.
    Both containers share the pod's loopback interface.
@@ -72,7 +74,7 @@ adapter. The coordinator retains the approval rules and calls Codex separately.
 Move a SCRUM issue to **Ready for agent** with the configured approver account.
 Only opt in issues suitable for sending to the configured model providers.
 The brief includes the summary, description and up to 4,000 trailing characters
-of comments from the approver. Attachments are excluded. The code snapshot
+of comments from the approver. Attachments require explicit opt-in. The code snapshot
 is pinned at bundle creation. Editing the brief pauses processing.
 
 Stages run serially through triage, planning and Codex architecture review,
@@ -168,12 +170,24 @@ Pause job execution while continuing to accept signed deliveries by setting `coo
 production values. To stop the runtime too, set `runtime.replicas: 0` after
 work drains. Argo CD self-healing reverts manual scaling.
 
-Workspace and conversation records persist on a 5 GiB local PVC; runtime
-provider/profile settings use a separate 1 GiB PVC. Restart persistence was
-verified on 2026-12-14. This storage is not highly available and
-must not be treated as the sole durable source of task state. Before autonomous
-multi-issue processing, workspaces must be reset between issues and durable
-handoffs stored outside worker-controlled files.
+### Jira workspaces in Canvas
+
+Select the Jira key in the OpenHands workspace picker. On the first run,
+the coordinator initializes a separate Git checkout under `/workspace/<key>`
+and registers it through `POST /api/workspaces`. Triage, planning, revisions
+and advisory retries use that same path. Each run has its own conversation
+ID and carries the Jira key, stage, model profile and source revision as tags.
+Existing conversations keep their original paths. Headless Codex runs outside
+Canvas. Use Jira for reports, clarification replies and approvals.
+
+The 5 GiB workspace PVC holds one copy of the approved source per ticket.
+Monitor free space. Retrying preserves working files. An unmanaged directory
+or a different pinned revision blocks setup. Inspect and archive the previous
+checkout before an operator starts a fresh run. Never reset a waiting run
+automatically. Saved workspace settings live on the 1 GiB runtime state PVC.
+Separate directories organize work within one trusted server. Users with
+terminal access can reach other directories. Keep autonomous execution
+limited to the reader profile. Durable workflow state lives in PostgreSQL.
 
 Credential rotation uses `gitops/production/secrets/software-factory.enc.yaml`.
 Restart the runtime after rotating its authentication key. Inference and
@@ -254,6 +268,55 @@ the connected runtime. Actions are none, clarify, approve and revise.
 The cluster publisher handles reports automatically for opted-in work.
 The earlier supervised runs and their comments are not imported as approvals.
 
+## Preparing Jira evidence
+
+Before moving an issue to Ready for agent, the authorized approver checks
+that the story, linked requirements and selected files can be processed by
+the configured providers. The coordinator fetches up to four directly related
+SCRUM issues (parent, links, smart cards and mentioned keys). It skips moved
+or restricted issues. Each description is capped at 3,000 characters.
+Agents receive no Jira credentials. Summarize decisions in the story and
+shared engineering documents so a new run does not depend on a private chat.
+
+To include a file, the approver posts a standalone Jira comment such as
+`Share attachment 10000` before selecting the issue. Use the numeric Jira
+attachment ID. Never authorize material containing secrets, personal details
+or unapproved customer data. A file in a description alone is not consent.
+Only the first ten attachment records are considered, up to three approved
+files of 10 MiB each. Text and Markdown use UTF-8. PDF extraction covers
+text on the first five pages. Text is limited to 4,000 characters per file.
+A subprocess with time and size limits decodes PNG, JPEG or eight sampled
+MP4 frames without audio. Only the normalized image goes to the headless
+Codex visual reviewer. The agents see its description and limitations.
+Do not infer unseen behavior from sampled frames. A failure is flagged in
+the context rather than silently treated as a successful review.
+
+The coordinator reuses content by SHA-256 during extraction and persists
+the resulting text with attachment IDs and hashes in workflow_runs.supporting_context.
+This snapshot is shared across stages and restarts. Raw files and signed
+URLs are excluded. Treat the derived text as Jira data. Revoking access or
+editing a comment later does not erase the existing checkpoint.
+
+## Clarification and rollout
+
+When triage or planning returns needs_input, headless Codex receives the
+same shared rules, Jira evidence, recent reports and access to pinned source. A complete
+technical answer permits one new conversation for the original stage with
+advice explicitly marked as a proposal. This can spend one additional stage
+budget. Each Codex source request starts another bounded CLI invocation.
+Partial advice sends outstanding questions to the operator. If advice fails,
+the original questions remain. A second request for input goes directly
+to Jira. Only architecture review can request approval and only the designated
+human can grant it. Interrupted paid work still requires operator inspection.
+
+After merge to main, verify the deployed bundle revision and pod readiness
+before the SCRUM-1 comparison. A webhook replay alone cannot migrate an
+existing waiting run to a different revision. Preserve its checkpoint and
+use a fresh comparison issue with the same requirements and approved evidence,
+or arrange an explicit operator-reviewed restart. Compare human questions,
+source citations, video coverage, duration and model spend. Do not copy
+approval commands from an earlier run.
+
 ## Planning and triage safeguards
 
 The initial SCRUM-1 run consumed 20 actions. Git rejected workspace ownership,
@@ -261,14 +324,33 @@ then found an empty repository. The pilot source was in a nested directory.
 Subsequent reads were mostly distinct, so repeated-action detection alone
 could not solve this. A later refusal was marked finished by the runtime.
 
-Planning and triage now use a read-only snapshot from coordinator HEAD.
-The coordinator ranks matching lines from tracked application, frontend and
-test sources by distinct brief terms and includes nearby lines from up to
-ten files. Explicit ranges take priority within the 24,000 character limit.
-Only use source approved for the configured inference provider. Review the
-brief and commit first. Local changes are excluded from source excerpts.
-These stages have no shell or editor. Coding and QA still require a separately
-prepared workspace. The coordinator revision does not certify its contents.
+The runtime init container builds a Git snapshot as the Agent Server UID from
+regular source files in the release bundle. It excludes symlinks, secrets,
+private files and factory code from the checkout. The Agent Server loads the
+reader extension via `--extra-python-path` and `--import-modules` from the
+read-only volume. The coordinator and runtime restart on managed bundle
+changes. With an external ConfigMap, restart both after updating the bundle.
+
+The coordinator supplies a file inventory and initial excerpts from up to
+ten matching files. The OpenHands `repository` tool uses SDK Grep and File
+Editor executors restricted to literal searches and numbered views of the
+ticket's immutable base. It returns at most 100 paths or 150 lines, capped at
+24,000 characters per call. Draft edits in the writable checkout do not
+change evidence. The existing iteration and cost limits apply. The Codex
+adviser and architecture reviewer can each request three rounds of up to
+six searches and six reads from coordinator Git. Coding and QA remain manual.
+
+### Native Oracle evaluation
+
+The pinned SDK's `AskOracleTool` resolves a saved LLM profile named `oracle`
+and sends a question and optional context to its generation API. The offline
+contract test covers a successful call and a missing profile. The headless
+Codex reviewer uses a ChatGPT-authenticated CLI, structured verdicts and a
+loopback endpoint in the coordinator pod. Making it an Oracle profile would
+require an authenticated model adapter across pods, explicit evidence
+transfer and limits on calls. Keep the existing coordinator handoff so the
+runtime receives no reviewer credentials and Jira retains the approval gate.
+No additional inference profile is enabled.
 
 ## Headless Codex operations
 
@@ -420,8 +502,8 @@ The SDK selects that profile explicitly for each remote launch. An unavailable
 profile blocks the run. Changing a model under a stable key requires only
 the Helm rollout. Changing stage assignments requires refreshing the bundle.
 
-Helm manages two reserved agent names. `factory-reader` has no workspace
-tools and handles triage and planning. `factory-worker` has terminal, file
+Helm manages two reserved agent names. `factory-reader` has only the
+read-only repository tool for triage and planning. `factory-worker` has terminal, file
 editor and task tracker access for explicitly invoked coding and QA.
 The Jira loop still stops at approval. Codex review uses its separate login.
 The coordinator drops the inference key after profile setup. The supervised

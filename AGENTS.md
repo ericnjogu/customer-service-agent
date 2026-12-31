@@ -58,3 +58,45 @@ alternatives, recommend one, cite evidence and describe trade-offs. Proceed on
 reversible engineering choices. Escalate unresolved business rules, changes to
 privilege boundaries and destructive operations with a recommended answer.
 Respect prior approvals. Keep new proposals distinct from accepted decisions.
+
+## Creating and updating Jira stories
+
+When an employee uses Codex to create or update a Jira story, use their
+authenticated Jira account. Add the `codex-assisted` label once, preserve
+existing labels and verify the label after saving. On creation, leave the
+employee as reporter. On updates, preserve the existing reporter unless the
+user explicitly requests a change.
+
+Write the summary and description so an independent agent can pick up the
+story without this chat, local files or a briefing from the author. On every
+create or update, check related work and preserve existing requirements and
+decisions. Incorporate relevant clarifications from comments into the description.
+
+- Identify the user, problem, desired outcome, current behavior and impact.
+  Include reproduction steps or dated, sanitized evidence with the environment,
+  time zone and links to relevant issues, code, documentation or dashboards.
+- Define scope, exclusions, constraints, dependencies, permissions and existing
+  components to reuse. Separate verified facts from hypotheses and proposals.
+  Record unresolved decisions, who can resolve them and what they block.
+- Give numbered, observable acceptance criteria covering the happy path,
+  relevant failures, privacy and regressions. Specify how to validate them,
+  including fixtures, commands or queries, expected results, and any rollout,
+  monitoring and rollback steps. Never include secrets or customer data.
+- Read back the saved story and check that a new agent can locate the work,
+  implement it and verify completion from the description and linked sources.
+  Keep the combined key, summary and description within the factory's 12,000
+  character limit (`factory/launcher.py`). Changing the brief during a run
+  can pause it for operator review. Coordinate such edits with the operator.
+  Leave selection for execution to the authorized user.
+
+## Capture decisions for independent agents
+
+When a discussion settles a material decision, carry the outcome, rationale,
+date and source into the work product. Put feature-specific requirements and
+visual acceptance criteria in the Jira description when authorized to edit it.
+Record shared rules in docs/engineering/product.md, architecture.md,
+authentication.md, data-model.md, infrastructure.md, security.md,
+ui-conventions.md or testing.md. Link cross-cutting decisions from decisions.md.
+Keep proposals and unresolved questions separate from approved requirements.
+Never rely on chat history, private links or attachment access alone. Include a
+short written description of relevant visual behavior and what remains unseen.

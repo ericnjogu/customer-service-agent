@@ -32,13 +32,23 @@ must report problems rather than editing the implementation under review.
 
 
 def stage_prompt(stage: str, task: str) -> str:
-    """Combine trusted repository rules and stage guidance with the supplied assignment."""
+    """Include the shared engineering guides and stage rules with each assignment."""
     skill = SKILLS[stage]
     guidance = (ROOT / ".agents" / "skills" / skill / "SKILL.md").read_text()
     repository_rules = (ROOT / "AGENTS.md").read_text()
     context = "\n".join(
         (ROOT / "docs" / "engineering" / f"{name}.md").read_text()
-        for name in ("product", "architecture", "decisions", "testing")
+        for name in (
+            "product",
+            "architecture",
+            "decisions",
+            "testing",
+            "authentication",
+            "data-model",
+            "infrastructure",
+            "ui-conventions",
+            "security",
+        )
     )
     return (
         f"Shared project context:\n{context}\n"

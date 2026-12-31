@@ -1,5 +1,6 @@
 """Run the ChatGPT-authenticated Codex CLI in the reviewer container or a manual checkout."""
 
+import base64
 import json
 import os
 import subprocess
@@ -27,8 +28,14 @@ class ReviewPaused(Exception):
     pass
 
 
-def review(prompt, settings, *, excerpts_only=False):
-    """Run the ChatGPT-authenticated CLI with a restricted environment and validate its verdict."""
+def review(prompt, settings, *, excerpts_only=False, mode="review", image=None):
+    """Limit CLI credentials and validate the verdict against the requested mode."""
+    verdicts = {
+        "review": SCHEMA["properties"]["verdict"]["enum"],
+        "architecture": ["approve", "changes_requested", "needs_input", "request_sources"],
+        "advice": ["resolved", "needs_input", "request_sources"],
+        "visual": ["described", "needs_input"],
+    }[mode]
     env = {
         k: os.environ[k]
         for k in ("PATH", "HOME", "USER", "LANG", "TMPDIR", "CODEX_HOME")
@@ -37,7 +44,19 @@ def review(prompt, settings, *, excerpts_only=False):
     with tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
         schema, output = folder / "schema.json", folder / "report.json"
-        schema.write_text(json.dumps(SCHEMA))
+        contract = {
+            **SCHEMA,
+            "properties": {**SCHEMA["properties"], "verdict": {"type": "string", "enum": verdicts}},
+        }
+        schema.write_text(json.dumps(contract))
+        images = []
+        if mode == "visual":
+            data = base64.b64decode(image, validate=True)
+            if not data.startswith(b"\xff\xd8") or len(data) > 800000:
+                raise ReviewPaused("invalid_image")
+            path = folder / "frames.jpg"
+            path.write_bytes(data)
+            images = ["--image", str(path)]
         try:
             login = subprocess.run(
                 ["codex", "login", "status"],
@@ -78,6 +97,7 @@ def review(prompt, settings, *, excerpts_only=False):
                     "disabled",
                     "--model",
                     settings["model"],
+                    *images,
                     "--output-schema",
                     str(schema),
                     "-o",
@@ -107,11 +127,14 @@ def review(prompt, settings, *, excerpts_only=False):
         if (
             not isinstance(report, dict)
             or set(report) != set(SCHEMA["required"])
-            or report["verdict"] not in SCHEMA["properties"]["verdict"]["enum"]
+            or report["verdict"] not in verdicts
             or not all(isinstance(report[k], str) and report[k].strip() for k in FIELDS)
         ):
             raise ReviewPaused("invalid_report")
-        if report["verdict"] == "approve" and report["blockers"].strip().lower() != "none":
+        if (
+            report["verdict"] in ("approve", "resolved")
+            and report["blockers"].strip().lower() != "none"
+        ):
             raise ReviewPaused("contradictory_report")
         return report
 

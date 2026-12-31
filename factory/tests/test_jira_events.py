@@ -61,12 +61,12 @@ def test_webhook_rejects_tampering_and_ignores_irrelevant_events():
     not os.getenv("FACTORY_TEST_DSN"), reason="Set FACTORY_TEST_DSN to disposable PostgreSQL"
 )
 def test_delivery_restart_and_approval(monkeypatch, tmp_path):
-    """Exercise duplicate intake, worker restart, retry and approval against PostgreSQL."""
+    """Verify retry, persisted Jira context, restart and approval against PostgreSQL."""
     monkeypatch.setenv("FACTORY_APPROVER", "owner")
     monkeypatch.setenv("JIRA_FACTORY_ACCOUNT_ID", "factory")
     comments = []
     stages = []
-    fields = {"summary": "Test", "status": {"name": launcher.READY}}
+    fields = {"summary": "Test", "status": {"name": launcher.READY}, "parent": {"key": "SCRUM-2"}}
 
     unavailable = True
 
@@ -79,6 +79,8 @@ def test_delivery_restart_and_approval(monkeypatch, tmp_path):
         path = req.url.path
         if path.endswith("myself"):
             data = dict(accountId="factory")
+        elif path.endswith("issue/SCRUM-2"):
+            data = dict(key="SCRUM-2", fields={"summary": "Related requirements", "security": None})
         elif path.endswith("changelog"):
             data = dict(
                 total=1,
@@ -123,6 +125,7 @@ def test_delivery_restart_and_approval(monkeypatch, tmp_path):
 
     def remote(stage, *args):
         """Record delegated stages without spending inference credits."""
+        assert args[-1] == "SCRUM-1"
         stages.append(stage)
         return dict(outcome="success", report={"summary": "ok"})
 
@@ -207,6 +210,9 @@ def test_delivery_restart_and_approval(monkeypatch, tmp_path):
                     )
                     assert stages == ["triage", "planning", "codex"]
                     assert fields["status"]["name"] == launcher.WAIT
+                    assert "Related requirements" in await pool.fetchval(
+                        "SELECT supporting_context FROM workflow_runs"
+                    )
                     run = await pool.fetchval("SELECT run FROM workflow_runs")
                     comments.append(
                         dict(

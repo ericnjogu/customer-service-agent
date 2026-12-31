@@ -8,6 +8,7 @@
       cd /tmp
       mkdir -p repo
       cd repo
+      export FACTORY_SOURCE_REVISION="$(cat /bundle/revision)"
       tar -xzf /bundle/source.tar.gz
       git init -q
       git add app tests web

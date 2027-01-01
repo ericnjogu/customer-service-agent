@@ -1,0 +1,30 @@
+runtime:
+  replicas: 1
+  image: ghcr.io/openhands/agent-server:1.73.1-python@sha256:b3cd97e8080844fa57492c3e4d4c6468514a5aabaa02d92cba5cb3fa661f6667
+  authSecret: openhands-runtime
+  storage: 5Gi
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1536Mi
+ui:
+  resources:
+    requests: {cpu: 25m, memory: 64Mi}
+    limits: {cpu: 100m, memory: 192Mi}
+  enabled: false
+  image: ""
+reviewer:
+  cpuLimit: "1"
+  enabled: false
+  image: python:3.12-bookworm@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3
+coordinator:
+  attachmentMaxBytes: 100000000
+  enabled: false
+  active: false
+  webhookHost: ""
+  manageBundle: false
+  bundle: factory-bundle
+  approver: "712020:8b5178b3-ec3d-455e-8d37-d9df7925925e"

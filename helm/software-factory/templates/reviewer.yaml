@@ -1,0 +1,150 @@
+{{- if .Values.reviewer.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: codex-home
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: codex-reviewer
+spec:
+  podSelector:
+    matchLabels: {app: codex-reviewer}
+  policyTypes: [Ingress, Egress]
+{{- if and .Values.coordinator.enabled .Values.coordinator.webhookHost }}
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+      ports: [{protocol: TCP, port: 8081}]
+{{- else }}
+  ingress: []
+{{- end }}
+  egress:
+{{- if .Values.coordinator.enabled }}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: customer-service-production}
+          podSelector:
+            matchLabels: {cnpg.io/cluster: production-postgres}
+      ports: [{protocol: TCP, port: 5432}]
+    - to:
+        - podSelector:
+            matchLabels: {app: openhands-runtime}
+      ports: [{protocol: TCP, port: 8000}]
+{{- end }}
+{{ include "factory.publicHTTPS" . | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: codex-reviewer
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: codex-reviewer}
+  template:
+    metadata:
+      labels:
+        app: codex-reviewer
+{{- if .Values.coordinator.enabled }}
+        factory-client: coordinator
+      annotations:
+        factory.bundle: {{ .Values.coordinator.bundle | quote }}
+{{- if .Values.coordinator.manageBundle }}
+        checksum/bundle: {{ include (print $.Template.BasePath "/bundle.yaml") . | sha256sum }}
+{{- end }}
+{{- end }}
+    spec:
+      terminationGracePeriodSeconds: 60
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector: {kubernetes.io/arch: amd64}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: install
+          image: {{ .Values.reviewer.image | quote }}
+          command: ["/bin/bash","-ec"]
+          args:
+            - |
+              curl -fsS --retry 3 --max-time 180 https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz -o /bin-tools/pkg.tgz
+              cd /bin-tools
+              test "$(openssl dgst -sha512 -binary pkg.tgz | openssl base64 -A)" = 'J4NDVus5omTCK+onN+a8KFUcXmP2ddc3FB/FPikrGQfIU5eJyMZ/5gu5bvp49+9pbbvx2YwO6VDMqmT+arcyQg=='
+              tar -xzf pkg.tgz
+              test -x package/vendor/x86_64-unknown-linux-musl/bin/codex
+          resources: &resources
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: {{ .Values.reviewer.cpuLimit | quote }}, memory: 1Gi}
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: tools, mountPath: /bin-tools}
+{{- if .Values.coordinator.enabled }}
+{{ include "factory.dependencies" . | indent 8 }}
+{{- end }}
+      containers:
+        - name: reviewer
+          image: {{ .Values.reviewer.image | quote }}
+          command: ["/bin/sh","-ec"]
+{{- if .Values.coordinator.enabled }}
+          args: ["umask 077; mkdir -p /state/codex; chmod 700 /state/codex; codex --version; cd /tmp; tar -xzf /bundle/source.tar.gz factory/codex_review.py factory/stages.json factory/review_worker.py; exec python -u factory/review_worker.py"]
+{{- else }}
+          args: ["umask 077; mkdir -p /state/codex; chmod 700 /state/codex; codex --version; exec sleep infinity"]
+{{- end }}
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: CODEX_HOME, value: /state/codex}
+            - {name: PATH, value: "/bin-tools/package/vendor/x86_64-unknown-linux-musl/bin:/bin-tools/package/vendor/x86_64-unknown-linux-musl/codex-path:/usr/local/bin:/usr/bin:/bin"}
+          resources: *resources
+          securityContext: *restricted
+          volumeMounts:
+            - {name: tools, mountPath: /bin-tools, readOnly: true}
+            - {name: state, mountPath: /state}
+            - {name: temp, mountPath: /tmp}
+{{- if .Values.coordinator.enabled }}
+            - {name: bundle, mountPath: /bundle, readOnly: true}
+{{ include "factory.launcher" . | indent 8 }}
+{{- end }}
+      volumes:
+{{- if .Values.coordinator.enabled }}
+        - {name: bundle, configMap: {name: {{ .Values.coordinator.bundle }}}}
+        - {name: work, persistentVolumeClaim: {claimName: factory-work}}
+        - {name: scratch, emptyDir: {sizeLimit: 1600Mi}}
+{{- end }}
+        - name: state
+          persistentVolumeClaim: {claimName: codex-home}
+        - name: temp
+          emptyDir: {sizeLimit: 512Mi}
+        - name: tools
+          emptyDir: {sizeLimit: 1Gi}
+{{- end }}
+
+{{- if .Values.coordinator.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: factory-work
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 3Gi}
+{{- end }}

@@ -1,0 +1,128 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: openhands-workspace
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.runtime.storage }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: openhands-state
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openhands-runtime
+spec:
+  replicas: {{ .Values.runtime.replicas }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: openhands-runtime}
+  template:
+    metadata:
+      labels: {app: openhands-runtime}
+{{- if .Values.coordinator.manageBundle }}
+      annotations:
+        checksum/bundle: {{ include (print $.Template.BasePath "/bundle.yaml") . | sha256sum }}
+{{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+{{- if .Values.coordinator.enabled }}
+      initContainers:
+        - name: reader-checkout
+          image: {{ .Values.reviewer.image | quote }}
+          command: ["/bin/bash", "-ec"]
+          args:
+            - |
+              set -o pipefail
+              tar -xOzf /bundle/source.tar.gz factory/reader_workspace.py | python -I -
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          volumeMounts:
+            - {name: source, mountPath: /factory-source}
+            - {name: bundle, mountPath: /bundle, readOnly: true}
+{{- end }}
+      containers:
+        - name: agent-server
+          image: {{ .Values.runtime.image | quote }}
+          args:
+            - --host
+            - "0.0.0.0"
+            - --port
+            - "8000"
+{{- if .Values.coordinator.enabled }}
+            - --extra-python-path
+            - /factory-source/plugin
+            - --import-modules
+            - repository_tool
+{{- end }}
+          workingDir: /workspace
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          env:
+            - name: OH_SESSION_API_KEYS_0
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.runtime.authSecret }}
+                  key: SESSION_API_KEY
+            - name: OPENHANDS_SUPPRESS_BANNER
+              value: "1"
+          ports:
+            - {name: http, containerPort: 8000}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+          resources:
+            {{- toYaml .Values.runtime.resources | nindent 12 }}
+          volumeMounts:
+            - {name: workspace, mountPath: /workspace}
+            - {name: state, mountPath: /home/openhands/.openhands}
+{{- if .Values.coordinator.enabled }}
+            - {name: source, mountPath: /factory-source, readOnly: true}
+{{- end }}
+      volumes:
+{{- if .Values.coordinator.enabled }}
+        - name: source
+          emptyDir: {sizeLimit: 128Mi}
+        - name: bundle
+          configMap: {name: {{ .Values.coordinator.bundle }}}
+{{- end }}
+        - name: workspace
+          persistentVolumeClaim: {claimName: openhands-workspace}
+        - name: state
+          persistentVolumeClaim: {claimName: openhands-state}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openhands-runtime
+spec:
+  selector: {app: openhands-runtime}
+  ports:
+    - {name: http, port: 8000, targetPort: http}

@@ -1,0 +1,10 @@
+# Apply after values-launcher.yaml. Delivery replaces the placeholder digest.
+ui:
+  enabled: true
+  image: ghcr.io/ericnjogu/customer-service-agent-factory-ui@sha256:14291b30bb35e56b600fb7d9981d087f7184bb5b9e32bf4a4ed15ad07d6d61f9
+reviewer:
+  cpuLimit: 900m
+coordinator:
+  webhookHost: factory.ristoh.co.ke
+  manageBundle: true
+  bundle: factory-bundle-gitops

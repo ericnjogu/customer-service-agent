@@ -21,7 +21,7 @@ def finished_event(message="Evidence-based report"):
 
 @pytest.mark.parametrize("status", ["finished", "error", "paused"])
 def test_stage_closes_remote_session_and_rejects_incomplete_work(monkeypatch, status, capsys):
-    """Check remote limits, session cleanup and handling of nonterminal results."""
+    """Check reader instructions, remote limits, session cleanup and incomplete results."""
     calls = []
 
     class Conversation:
@@ -36,6 +36,13 @@ def test_stage_closes_remote_session_and_rejects_incomplete_work(monkeypatch, st
             assert kwargs["stuck_detection"]
             assert request.agent_launch_additions.selected_llm_profile_ref == "haiku"
             assert request.agent is None
+            if status == "finished":
+                assert workspace["working_dir"] == "/workspace/SCRUM-9"
+                assert request.tags["jira"] == "SCRUM-9"
+                assert request.tags["revision"] == "a" * 40
+            else:
+                assert workspace["working_dir"].startswith("/factory-source/")
+            assert request.workspace.working_dir == workspace["working_dir"]
 
         def send_message(self, prompt):
             """Capture the prompt for assertions about stage instructions."""
@@ -73,7 +80,7 @@ def test_stage_closes_remote_session_and_rejects_incomplete_work(monkeypatch, st
                 "profile": dict(
                     id=str(uuid4()),
                     agent_kind="openhands",
-                    tools=[],
+                    tools=[{"name": "repository"}],
                     mcp_server_refs=[],
                     integration_refs=[],
                     secret_refs=[],
@@ -95,16 +102,28 @@ def test_stage_closes_remote_session_and_rejects_incomplete_work(monkeypatch, st
     )
     monkeypatch.setattr(run_stage.RemoteConversation, "create", Conversation)
     if status == "finished":
-        run_stage.run_stage("triage", "Task", uuid4())
+        monkeypatch.setenv("FACTORY_SOURCE_REVISION", "a" * 40)
+        registrations = []
+
+        def register(workspace, key, revision):
+            """Capture the exact workspace bound to the conversation."""
+            registrations.append((workspace["working_dir"], key, revision))
+
+        monkeypatch.setattr(run_stage, "register_workspace", register)
+        result = run_stage.remote(
+            "triage", "Task", uuid4(), run_stage.stage_config("triage"), "HEAD", [], "SCRUM-9"
+        )
+        assert registrations == [("/workspace/SCRUM-9", "SCRUM-9", "a" * 40)]
+        assert result["outcome"] == "success"
     else:
         with pytest.raises(SystemExit):
             run_stage.run_stage("triage", "Task", uuid4())
     assert calls[0][0] == "send"
     assert "Current stage: triage" in calls[0][1]
-    assert "Settled decisions:\nTask" in calls[0][1]
-    assert json.loads(capsys.readouterr().out)["outcome"] == (
-        "success" if status == "finished" else "failed"
-    )
+    assert "Available files:" in calls[0][1]
+    assert "Issue and supporting data:\nTask" in calls[0][1]
+    if status != "finished":
+        assert json.loads(capsys.readouterr().out)["outcome"] == "failed"
     assert calls[1:] == ["run", "close"]
 
 

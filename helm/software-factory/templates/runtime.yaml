@@ -31,6 +31,10 @@ spec:
   template:
     metadata:
       labels: {app: openhands-runtime}
+{{- if .Values.coordinator.manageBundle }}
+      annotations:
+        checksum/bundle: {{ include (print $.Template.BasePath "/bundle.yaml") . | sha256sum }}
+{{- end }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -40,10 +44,40 @@ spec:
         runAsGroup: 10001
         fsGroup: 10001
         seccompProfile: {type: RuntimeDefault}
+{{- if .Values.coordinator.enabled }}
+      initContainers:
+        - name: reader-checkout
+          image: {{ .Values.reviewer.image | quote }}
+          command: ["/bin/bash", "-ec"]
+          args:
+            - |
+              set -o pipefail
+              tar -xOzf /bundle/source.tar.gz factory/reader_workspace.py | python -I -
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          volumeMounts:
+            - {name: source, mountPath: /factory-source}
+            - {name: bundle, mountPath: /bundle, readOnly: true}
+{{- end }}
       containers:
         - name: agent-server
           image: {{ .Values.runtime.image | quote }}
-          args: [--host, "0.0.0.0", --port, "8000"]
+          args:
+            - --host
+            - "0.0.0.0"
+            - --port
+            - "8000"
+{{- if .Values.coordinator.enabled }}
+            - --extra-python-path
+            - /factory-source/plugin
+            - --import-modules
+            - repository_tool
+{{- end }}
           workingDir: /workspace
           securityContext:
             allowPrivilegeEscalation: false
@@ -69,7 +103,16 @@ spec:
           volumeMounts:
             - {name: workspace, mountPath: /workspace}
             - {name: state, mountPath: /home/openhands/.openhands}
+{{- if .Values.coordinator.enabled }}
+            - {name: source, mountPath: /factory-source, readOnly: true}
+{{- end }}
       volumes:
+{{- if .Values.coordinator.enabled }}
+        - name: source
+          emptyDir: {sizeLimit: 128Mi}
+        - name: bundle
+          configMap: {name: {{ .Values.coordinator.bundle }}}
+{{- end }}
         - name: workspace
           persistentVolumeClaim: {claimName: openhands-workspace}
         - name: state

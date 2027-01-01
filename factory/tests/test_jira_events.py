@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import asyncpg
 import httpx
+import issue_context
 import jira_events as events
 import launcher
 import pytest
@@ -61,13 +62,16 @@ def test_webhook_rejects_tampering_and_ignores_irrelevant_events():
     not os.getenv("FACTORY_TEST_DSN"), reason="Set FACTORY_TEST_DSN to disposable PostgreSQL"
 )
 def test_delivery_restart_and_approval(monkeypatch, tmp_path):
-    """Exercise duplicate intake, worker restart, retry and approval against PostgreSQL."""
+    """Verify retry, persisted Jira context, restart and approval against PostgreSQL."""
     monkeypatch.setenv("FACTORY_APPROVER", "owner")
     monkeypatch.setenv("JIRA_FACTORY_ACCOUNT_ID", "factory")
     comments = []
     stages = []
-    fields = {"summary": "Test", "status": {"name": launcher.READY}}
+    fields = {"summary": "Test", "status": {"name": launcher.READY}, "parent": {"key": "SCRUM-2"}}
 
+    monkeypatch.setattr(issue_context, "STORE", tmp_path)
+    fields["attachment"] = [dict(id="13", mimeType="text/plain", size=5)]
+    downloads = []
     unavailable = True
 
     def jira(req):
@@ -77,8 +81,13 @@ def test_delivery_restart_and_approval(monkeypatch, tmp_path):
             unavailable = False
             return httpx.Response(503)
         path = req.url.path
+        if path.endswith("attachment/content/13"):
+            downloads.append(path)
+            return httpx.Response(200, content=b"notes")
         if path.endswith("myself"):
             data = dict(accountId="factory")
+        elif path.endswith("issue/SCRUM-2"):
+            data = dict(key="SCRUM-2", fields={"summary": "Related requirements", "security": None})
         elif path.endswith("changelog"):
             data = dict(
                 total=1,
@@ -123,6 +132,8 @@ def test_delivery_restart_and_approval(monkeypatch, tmp_path):
 
     def remote(stage, *args):
         """Record delegated stages without spending inference credits."""
+        assert args[-2] == "SCRUM-1"
+        assert (issue_context.folder(tmp_path, "SCRUM-1", args[-1]) / "13").read_text() == "notes"
         stages.append(stage)
         return dict(outcome="success", report={"summary": "ok"})
 
@@ -207,6 +218,9 @@ def test_delivery_restart_and_approval(monkeypatch, tmp_path):
                     )
                     assert stages == ["triage", "planning", "codex"]
                     assert fields["status"]["name"] == launcher.WAIT
+                    assert "Related requirements" in await pool.fetchval(
+                        "SELECT supporting_context FROM workflow_runs"
+                    )
                     run = await pool.fetchval("SELECT run FROM workflow_runs")
                     comments.append(
                         dict(
@@ -222,6 +236,7 @@ def test_delivery_restart_and_approval(monkeypatch, tmp_path):
                             comment=comments[-1],
                         )
                     ).encode()
+                async with service("true") as c:
                     assert await post(c, payload, "two") == 200
                     await wait("two")
                     assert fields["status"]["name"] == "To Do"
@@ -238,6 +253,9 @@ def test_delivery_restart_and_approval(monkeypatch, tmp_path):
                         "SELECT row_to_json(w) FROM workflow_runs w WHERE key='SCRUM-1'"
                     )
                 )
+                assert len(downloads) == 1
+                directory = issue_context.folder(tmp_path, "SCRUM-1", saved["attachment_snapshot"])
+                assert (directory / "13").read_text() == "notes"
                 saved.update(key="SCRUM-2")
                 legacy = tmp_path / "SCRUM-2.json"
                 legacy.write_text(json.dumps(saved))

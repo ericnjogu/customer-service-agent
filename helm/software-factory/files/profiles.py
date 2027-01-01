@@ -53,7 +53,7 @@ def sync(config):
             include_secrets=False,
         )
     for name, tools in {
-        "factory-reader": [],
+        "factory-reader": ["repository"],
         "factory-worker": ["terminal", "file_editor", "task_tracker"],
     }.items():
         request(

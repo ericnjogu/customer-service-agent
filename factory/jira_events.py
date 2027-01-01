@@ -42,6 +42,9 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     approval_comment text, source text, history jsonb NOT NULL, message jsonb,
     receipt jsonb, ranges jsonb, updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS supporting_context text;
+ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS attachment_snapshot text;
+ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS attachment_warning text;
 """
 # Only variable-shaped reports and source references use JSON.
 JSON_FIELDS = ("history", "message", "receipt", "ranges")
@@ -54,6 +57,9 @@ COLUMNS = (
     "previous",
     "target",
     "brief",
+    "supporting_context",
+    "attachment_snapshot",
+    "attachment_warning",
     "answers",
     "answers_count",
     "revisions",
@@ -167,7 +173,7 @@ def receiver(pool, secret, account):
 
 
 async def process(pool, revision, job):
-    """Resume from the last checkpoint and record failures without retaining provider details."""
+    """Resume with saved evidence, tolerating older checkpoints without supporting context."""
     event_id = job.payload.decode()
     async with pool.acquire() as c:
         key = await c.fetchval(
@@ -181,6 +187,7 @@ async def process(pool, revision, job):
             row = await c.fetchrow("SELECT * FROM workflow_runs WHERE key=$1", key)
             state = dict(row) if row else None
             if state:
+                state["supporting_context"] = state["supporting_context"] or ""
                 for field in JSON_FIELDS:
                     if state[field] is not None:
                         state[field] = json.loads(state[field])

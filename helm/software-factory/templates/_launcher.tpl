@@ -8,6 +8,7 @@
       cd /tmp
       mkdir -p repo
       cd repo
+      export FACTORY_SOURCE_REVISION="$(cat /bundle/revision)"
       tar -xzf /bundle/source.tar.gz
       git init -q
       git add app tests web
@@ -33,6 +34,7 @@
     - secretRef: {name: factory-jira-reporter}
     - secretRef: {name: openrouter-inference}
   env:
+    - {name: FACTORY_ATTACHMENT_MAX_BYTES, value: {{ .Values.coordinator.attachmentMaxBytes | int | quote }}}
     - name: FACTORY_DATABASE_URL
       valueFrom:
         secretKeyRef: {name: factory-webhook, key: FACTORY_DATABASE_URL}

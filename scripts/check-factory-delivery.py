@@ -57,6 +57,14 @@ for cluster_ui in (False, True):
     }
     runtime = deployments["openhands-runtime"]["template"]["spec"]["containers"][0]
     assert runtime["image"].startswith(f"ghcr.io/openhands/agent-server:{server}-python@sha256:")
+    runtime_spec = deployments["openhands-runtime"]["template"]["spec"]
+    assert runtime_spec["initContainers"][0]["name"] == "reader-checkout"
+    assert runtime["args"][-4:-2] == ["--extra-python-path", "/factory-source/plugin"]
+    assert runtime["args"][-2:] == ["--import-modules", "repository_tool"]
+    assert {"name": "source", "readOnly": True, "mountPath": "/factory-source"} in runtime[
+        "volumeMounts"
+    ]
+    assert all(mount["name"] != "bundle" for mount in runtime["volumeMounts"])
     expected = {"codex-reviewer", "openhands-runtime"}
     if cluster_ui:
         expected.add("openhands-ui")
@@ -82,6 +90,11 @@ for cluster_ui in (False, True):
     assert deployments.keys() == expected
     pod = deployments["codex-reviewer"]["template"]["spec"]
     assert {c["name"] for c in pod["containers"]} == {"coordinator", "reviewer"}
+    coordinator = next(c for c in pod["containers"] if c["name"] == "coordinator")
+    assert any(
+        item["name"] == "FACTORY_ATTACHMENT_MAX_BYTES" and int(item["value"]) > 0
+        for item in coordinator["env"]
+    )
     bundle = next(doc for doc in manifests if doc["kind"] == "ConfigMap")
     assert any(
         v.get("configMap", {}).get("name") == bundle["metadata"]["name"] for v in pod["volumes"]
@@ -91,6 +104,18 @@ for cluster_ui in (False, True):
         assert {
             "factory/jira_events.py",
             "factory/launcher.py",
+            "factory/adviser.py",
+            "factory/attachment_pages.py",
+            "factory/repository_tool.py",
+            "factory/reader_workspace.py",
+            "factory/issue_context.py",
+            "factory/media_extract.py",
+            "factory/stage_context.py",
+            "docs/engineering/authentication.md",
+            "docs/engineering/data-model.md",
+            "docs/engineering/security.md",
+            "docs/engineering/infrastructure.md",
+            "docs/engineering/ui-conventions.md",
             "factory/stages.json",
             "AGENTS.md",
         } <= set(files.getnames())

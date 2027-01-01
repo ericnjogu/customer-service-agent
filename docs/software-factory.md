@@ -24,7 +24,7 @@ run with the operator's laptop off and the SSH tunnel closed.
 
 1. The coordinator delegates triage and planning to tool-free OpenHands
    conversations using the configured OpenRouter profiles. The coordinator
-   supplies source reads, related Jira evidence and approved attachment summaries.
+   supplies source reads, related Jira evidence and ticket attachment previews.
    A clarification request goes to the headless adviser before human escalation.
 2. For architecture review, `factory/launcher.py` sends the proposal,
    previous reports and selected source excerpts to `127.0.0.1:9123/review`.
@@ -74,7 +74,7 @@ adapter. The coordinator retains the approval rules and calls Codex separately.
 Move a SCRUM issue to **Ready for agent** with the configured approver account.
 Only opt in issues suitable for sending to the configured model providers.
 The brief includes the summary, description and up to 4,000 trailing characters
-of comments from the approver. Attachments require explicit opt-in. The code snapshot
+of comments from the approver. Selecting the issue includes all its attachments. The code snapshot
 is pinned at bundle creation. Editing the brief pauses processing.
 
 Stages run serially through triage, planning and Codex architecture review,
@@ -271,31 +271,45 @@ The earlier supervised runs and their comments are not imported as approvals.
 ## Preparing Jira evidence
 
 Before moving an issue to Ready for agent, the authorized approver checks
-that the story, linked requirements and selected files can be processed by
+that the story, linked requirements and all attached files can be processed by
 the configured providers. The coordinator fetches up to four directly related
 SCRUM issues (parent, links, smart cards and mentioned keys). It skips moved
 or restricted issues. Each description is capped at 3,000 characters.
 Agents receive no Jira credentials. Summarize decisions in the story and
 shared engineering documents so a new run does not depend on a private chat.
 
-To include a file, the approver posts a standalone Jira comment such as
-`Share attachment 10000` before selecting the issue. Use the numeric Jira
-attachment ID. Never authorize material containing secrets, personal details
-or unapproved customer data. A file in a description alone is not consent.
-Only the first ten attachment records are considered, up to three approved
-files of 10 MiB each. Text and Markdown use UTF-8. PDF extraction covers
-text on the first five pages. Text is limited to 4,000 characters per file.
-A subprocess with time and size limits decodes PNG, JPEG or eight sampled
-MP4 frames without audio. Only the normalized image goes to the headless
-Codex visual reviewer. The agents see its description and limitations.
-Do not infer unseen behavior from sampled frames. A failure is flagged in
-the context rather than silently treated as a successful review.
+Moving a ticket to **Ready for agent** authorizes processing all attachments
+present when the worker first reads it. No attachment comments are needed.
+Review the files first and remove secrets, personal details and unapproved
+customer data. Files on linked tickets are excluded. Later additions need
+a new run.
 
-The coordinator reuses content by SHA-256 during extraction and persists
-the resulting text with attachment IDs and hashes in workflow_runs.supporting_context.
-This snapshot is shared across stages and restarts. Raw files and signed
-URLs are excluded. Treat the derived text as Jira data. Revoking access or
-editing a comment later does not erase the existing checkpoint.
+The queued worker downloads one file at a time from Jira. It checks declared
+and streamed size against Helm `coordinator.attachmentMaxBytes` (environment
+`FACTORY_ATTACHMENT_MAX_BYTES`, default 100,000,000 bytes). There is no file
+count or total byte cap. Identical content is processed once per snapshot
+using SHA-256. The index refers duplicates to the first successful ID.
+Failures, unsupported formats and size skips appear in the Jira report.
+A large batch can delay the next ticket.
+
+UTF-8 text and Markdown are retained for detail reads. PDF extraction covers
+all pages with selectable text, within the decoder time, memory and output
+limits. There is no OCR. PNG, JPEG and up to eight sampled MP4 frames without
+audio go to headless Codex as a normalized image. Only the resulting description
+is available for visual detail reads. Never infer unseen interactions.
+
+Agents initially receive up to 4,000 characters of combined previews.
+OpenHands can call the repository tool with `attachment="index"` or a numeric
+ID string and a one-based `page`. Codex can request the same evidence via
+`request_sources` with `{"attachment":"13","page":2}`. Reads return about
+16 KB at a time. Attachment data is untrusted and may reach model providers.
+
+PostgreSQL retains preview text, snapshot ID and warnings. Extracted evidence
+and the index persist on the coordinator and runtime PVCs under
+`/work/evidence/.evidence-<key>-<snapshot>` and
+`/workspace/.evidence-<key>-<snapshot>`. Monitor both PVCs. Removing a Jira
+file does not remove existing snapshots or conversation records. Treat these
+volumes as sensitive. Original media downloads and signed URLs are discarded.
 
 ## Clarification and rollout
 

@@ -48,6 +48,16 @@ def test_ticket_workspace_and_native_search(tmp_path, monkeypatch):
     assert (two / "app/example.py").read_text() == fixture.read_text()
     state = SimpleNamespace(workspace=SimpleNamespace(working_dir=str(one)))
     (tool,) = resolve_tool(Tool(name="repository"), state)
+    evidence = storage / (".evidence-SCRUM-1-" + "c" * 32)
+    evidence.mkdir()
+    (evidence / "14").write_text("only this ticket")
+    assert tool(RepositoryAction(attachment="14")).is_error
+    state.tags = {"evidence": "c" * 32}
+    (tool,) = resolve_tool(Tool(name="repository"), state)
+    assert "only this ticket" in tool(RepositoryAction(attachment="14")).text
+    state.workspace.working_dir = str(two)
+    (other,) = resolve_tool(Tool(name="repository"), state)
+    assert other(RepositoryAction(attachment="14")).is_error
     result = tool(RepositoryAction(search="save_owner_membership"))
     assert not result.is_error and "app/example.py" in result.text
     result = tool(RepositoryAction(path="app/example.py", start=2, end=2))
@@ -103,3 +113,28 @@ def test_sdk_oracle_contract():
     conversation.get_or_create_profile_llm.side_effect = FileNotFoundError()
     assert tool(action, conversation).is_error
     llm.generate.assert_called_once()
+
+
+def test_evidence_transfer_is_scoped_and_reused(monkeypatch, tmp_path):
+    """Retry incomplete uploads and reuse the extracted snapshot across conversations."""
+    from attachment_pages import folder
+
+    monkeypatch.setattr(run_stage, "STORE", tmp_path)
+    snapshot = "b" * 32
+    path = folder(tmp_path, "SCRUM-5", snapshot)
+    path.mkdir()
+    (path / "index").write_text("notes")
+    workspace = Mock()
+    result = workspace.file_upload.return_value
+    result.success = False
+    with pytest.raises(RuntimeError):
+        run_stage.upload_evidence(workspace, "SCRUM-5", snapshot)
+    result.success = True
+    result.file_size = 5
+    for _ in range(2):
+        run_stage.upload_evidence(workspace, "SCRUM-5", snapshot)
+    assert workspace.file_upload.call_count == 2
+    assert (
+        workspace.file_upload.call_args.args[1]
+        == folder(reader.WORKSPACE, "SCRUM-5", snapshot) / "index"
+    )

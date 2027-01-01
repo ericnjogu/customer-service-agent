@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from adviser import clarify, consult
-from issue_context import supporting_context
+from issue_context import attachments, supporting_context
 from publish_report import publish
 
 READY = "Ready for agent"
@@ -130,6 +130,7 @@ def execute(state):
                 "HEAD",
                 state.get("ranges", []),
                 state["key"],
+                state.get("attachment_snapshot"),
             )
             return SimpleNamespace(result=json.dumps(result), error=None)
 
@@ -171,6 +172,10 @@ def summarize(state, result):
         summary = (
             "- Codex advice (" + state["review_model"] + "): " + result["advice"] + "\n" + summary
         )
+    if result.get("attachment_warning"):
+        summary = "- " + result["attachment_warning"] + "\n" + summary
+    if state.get("attachment_warning"):
+        summary = "- " + state["attachment_warning"] + "\n" + summary
     run = state["run"]
     decision = ""
     if action == "approve":
@@ -326,7 +331,7 @@ def process_issue(client, key, revision, state=None):
         ]
         state = dict(
             supporting_context="",
-            answers="\n".join(c for c in prior if not c.startswith("Share attachment "))[-4000:],
+            answers="\n".join(prior)[-4000:],
             key=key,
             revision=revision,
             review_model=json.loads(Path(__file__).with_name("stages.json").read_text())[
@@ -345,7 +350,8 @@ def process_issue(client, key, revision, state=None):
         yield state
 
         # Mark paid visual analysis as started first. A crash requires operator review.
-        state["supporting_context"] = supporting_context(client, key, fields, brief, prior, text)
+        state["supporting_context"] = supporting_context(client, key, fields, brief, text)
+        attachments(client, state, fields.get("attachment", []))
         state["phase"] = "ready"
         yield state
 

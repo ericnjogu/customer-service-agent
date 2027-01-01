@@ -3,6 +3,7 @@
 import re
 from pathlib import Path
 
+from attachment_pages import folder, read_page
 from openhands.sdk.tool import (
     Action,
     Observation,
@@ -22,6 +23,8 @@ from reader_workspace import ROOT, SOURCE, ticket_source
 class RepositoryAction(Action):
     """Search for a literal or inspect a source file by relative path."""
 
+    attachment: str | None = Field(default=None, max_length=20)
+    page: int = Field(default=1, ge=1)
     search: str | None = Field(default=None, min_length=1, max_length=160)
     path: str | None = Field(default=None, max_length=512)
     start: int = Field(default=1, ge=1)
@@ -35,7 +38,7 @@ class RepositoryObservation(Observation):
 class RepositoryExecutor(ToolExecutor):
     """Expose native executors without arbitrary paths or edit commands."""
 
-    def __init__(self, repo):
+    def __init__(self, repo, evidence=None):
         """Refuse unrelated workspaces and stale bundle revisions."""
         if (
             repo.parent != ROOT
@@ -43,12 +46,21 @@ class RepositoryExecutor(ToolExecutor):
             or not (repo / ".git").is_dir()
         ):
             raise ValueError("Missing or mismatched factory checkout")
+        self.evidence = evidence
         self.repo = repo
         self.grep = GrepExecutor(str(repo))
         self.viewer = FileEditorExecutor(str(repo))
 
     def __call__(self, action, conversation=None):
         """Search source directories only or return numbered lines from a single file."""
+        if action.attachment is not None:
+            try:
+                if self.evidence is None or action.path or action.search:
+                    raise ValueError
+                text = read_page(self.evidence, action.attachment, action.page)
+                return RepositoryObservation.from_text(text="Untrusted attachment data:\n" + text)
+            except (OSError, ValueError):
+                return RepositoryObservation.from_text(text="Attachment unavailable", is_error=True)
         if action.search and not action.path:
             matches = []
             for folder in ("app", "tests", "web"):
@@ -88,18 +100,21 @@ class RepositoryTool(ToolDefinition[RepositoryAction, RepositoryObservation]):
         """Bind to the current conversation's revision at launch."""
         directory = Path(conv_state.workspace.working_dir)
         repo = directory if directory.parent == ROOT else ticket_source(directory)
+        snapshot = getattr(conv_state, "tags", {}).get("evidence")
+        evidence = folder(directory.parent, directory.name, snapshot) if snapshot else None
         return [
             cls(
                 description=(
                     "Supply search to find files containing literal text, or path to view "
-                    "a relative source file with optional start and end lines (up to 150)."
+                    "a relative source file with optional start and end lines (up to 150). "
+                    "For ticket evidence supply attachment (index or ID) and page."
                 ),
                 action_type=RepositoryAction,
                 observation_type=RepositoryObservation,
                 annotations=ToolAnnotations(
                     readOnlyHint=True, destructiveHint=False, openWorldHint=False
                 ),
-                executor=RepositoryExecutor(repo),
+                executor=RepositoryExecutor(repo, evidence),
             )
         ]
 

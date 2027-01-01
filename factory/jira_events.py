@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     receipt jsonb, ranges jsonb, updated_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS supporting_context text;
+ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS attachment_snapshot text;
+ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS attachment_warning text;
 """
 # Only variable-shaped reports and source references use JSON.
 JSON_FIELDS = ("history", "message", "receipt", "ranges")
@@ -56,6 +58,8 @@ COLUMNS = (
     "target",
     "brief",
     "supporting_context",
+    "attachment_snapshot",
+    "attachment_warning",
     "answers",
     "answers_count",
     "revisions",

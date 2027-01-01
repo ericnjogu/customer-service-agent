@@ -90,6 +90,11 @@ for cluster_ui in (False, True):
     assert deployments.keys() == expected
     pod = deployments["codex-reviewer"]["template"]["spec"]
     assert {c["name"] for c in pod["containers"]} == {"coordinator", "reviewer"}
+    coordinator = next(c for c in pod["containers"] if c["name"] == "coordinator")
+    assert any(
+        item["name"] == "FACTORY_ATTACHMENT_MAX_BYTES" and int(item["value"]) > 0
+        for item in coordinator["env"]
+    )
     bundle = next(doc for doc in manifests if doc["kind"] == "ConfigMap")
     assert any(
         v.get("configMap", {}).get("name") == bundle["metadata"]["name"] for v in pod["volumes"]
@@ -100,6 +105,7 @@ for cluster_ui in (False, True):
             "factory/jira_events.py",
             "factory/launcher.py",
             "factory/adviser.py",
+            "factory/attachment_pages.py",
             "factory/repository_tool.py",
             "factory/reader_workspace.py",
             "factory/issue_context.py",

@@ -34,6 +34,7 @@
     - secretRef: {name: factory-jira-reporter}
     - secretRef: {name: openrouter-inference}
   env:
+    - {name: FACTORY_ATTACHMENT_MAX_BYTES, value: {{ .Values.coordinator.attachmentMaxBytes | int | quote }}}
     - name: FACTORY_DATABASE_URL
       valueFrom:
         secretKeyRef: {name: factory-webhook, key: FACTORY_DATABASE_URL}

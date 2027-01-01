@@ -29,7 +29,11 @@ def initialize(bundle, root):
                 continue
             if not entry.isfile() or any(p.startswith(".") for p in entry.name.split("/")):
                 continue
-            if entry.name in ("factory/repository_tool.py", "factory/reader_workspace.py"):
+            if entry.name in (
+                "factory/repository_tool.py",
+                "factory/reader_workspace.py",
+                "factory/attachment_pages.py",
+            ):
                 target = root / "plugin" / Path(entry.name).name
             elif SOURCE.fullmatch(entry.name):
                 target = repo / entry.name

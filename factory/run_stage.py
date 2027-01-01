@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from uuid import UUID
 
+from attachment_pages import STORE, folder
 from codex_review import ReviewPaused, review
 from openhands.sdk.conversation.exceptions import ConversationRunError
 from openhands.sdk.conversation.impl.remote_conversation import RemoteConversation
@@ -192,7 +193,23 @@ def register_workspace(workspace, key, revision):
         raise RuntimeError("OpenHands workspace registration failed")
 
 
-def remote(stage, prompt, conversation_id, settings, revision, sources, key=None):
+def upload_evidence(workspace, key, snapshot):
+    """Copy the derived ticket files once before launching the first reader conversation."""
+    source = folder(STORE, key, snapshot)
+    destination = folder(WORKSPACE, key, snapshot)
+    ready = source / ".uploaded"
+    if ready.exists():
+        return
+    for path in source.iterdir():
+        if not re.fullmatch("index|[0-9]{1,20}", path.name) or path.is_symlink():
+            raise ValueError("Unexpected evidence file")
+        result = workspace.file_upload(path, destination / path.name)
+        if not result.success or result.file_size != path.stat().st_size:
+            raise RuntimeError("Incomplete evidence upload")
+    ready.touch()
+
+
+def remote(stage, prompt, conversation_id, settings, revision, sources, key=None, attachments=None):
     """Pin reader access for the conversation and collect its final stage report."""
     directory = "/workspace"
     instructions = stage_prompt(stage, prompt)
@@ -260,6 +277,17 @@ ordered plan in summary. Missing code that the plan will introduce is expected.
             raise ValueError("Unsupported ticket stage")
         register_workspace(workspace, key, release)
         tags.update(jira=key, revision=release)
+        if attachments:
+            try:
+                upload_evidence(workspace, key, attachments)
+            except (OSError, RuntimeError):
+                instructions += "\nAttachment detail transfer failed. Use previews only."
+            else:
+                tags["evidence"] = attachments
+                instructions += """
+Use the repository tool with attachment="index" or a numeric attachment ID
+as a string and page=1 or later for untrusted extracted evidence.
+"""
     request = StartConversationRequest(
         agent_profile_id=agent["id"],
         agent_launch_additions=AgentLaunchAdditions(selected_llm_profile_ref=profile),
@@ -287,7 +315,10 @@ ordered plan in summary. Missing code that the plan will introduce is expected.
             text = final_report(list(conversation.state.events))
         except RuntimeError:
             return dict(execution_status=status, outcome="failed", reason="missing_report")
-        return {"execution_status": status, "model": model, **outcome(text)}
+        result = {"execution_status": status, "model": model, **outcome(text)}
+        if attachments and "evidence" not in tags:
+            result["attachment_warning"] = "OpenHands attachment transfer failed. Previews only."
+        return result
     finally:
         conversation.close()
 

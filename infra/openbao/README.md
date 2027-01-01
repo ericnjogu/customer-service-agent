@@ -159,8 +159,40 @@ failed Kubernetes logins in five minutes, sustained for two minutes. The existin
 single-binary Loki mounts that rule and sends it to Alertmanager. Audit
 logging uses default HMAC redaction; do not enable raw audit logging. Verify the
 existing log collector includes the `openbao` namespace without exposing values.
-Certificate rotation requires validating that all server processes use the new
-certificate; use a one-at-a-time restart if necessary, checking quorum each time.
+
+### Listener certificate renewal
+
+On 2027-01-01 all three replicas continued serving the original certificate
+after cert-manager renewed the mounted Secret. Backup jobs failed in
+`wait-for-vault` even though the Certificate and pods were Ready.
+Production uses [OpenBao listener auto-reload](https://openbao.org/docs/configuration/listener/tcp/)
+to check the mounted certificate and key every 30 seconds. Keep the whole
+Secret mounted as a directory so Kubernetes can project updates.
+
+**First rollout** — The chart uses `OnDelete` and copies the listener config
+to `/tmp/storageconfig.hcl` at startup. After GitOps sync, replace one standby
+at a time, then the active replica. Before proceeding to each next replica,
+verify all three are Ready, unsealed, have one leader and matching committed
+and applied Raft indexes. Check the running config on each replacement with
+`grep tls_auto_reload /tmp/storageconfig.hcl`. A HUP alone cannot enable
+the new setting. Subsequent leaf renewals need no restart.
+
+**Recovery** — Use the production kubectl context. For each pod, compare
+the mounted certificate dates with the actual listener and check Raft health.
+
+```bash
+kubectl -n openbao exec "$pod" -c openbao -- cat /openbao/tls/tls.crt |
+  openssl x509 -noout -dates -serial
+kubectl -n openbao exec "$pod" -c openbao -- bao status \
+  -address=https://127.0.0.1:8200 -ca-cert=/openbao/tls/ca.crt
+```
+
+If the mounted pair has renewed but the listener still serves an expired
+certificate, reload one server at a time in the same order. Check that
+`pidof bao` identifies just the server. Signal that process with
+`kill -HUP <pid>` inside its container and repeat the health check.
+Verify a fresh frequent backup completed and its snapshot upload succeeded.
+Keep TLS verification enabled throughout.
 
 Meta app readiness, required advanced permissions, business verification,
 allowed domain/redirect configuration and billing are external prerequisites.

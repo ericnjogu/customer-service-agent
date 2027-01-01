@@ -74,6 +74,8 @@ openbao:
             cluster_address = "[::]:8201"
             tls_cert_file = "/openbao/tls/tls.crt"
             tls_key_file = "/openbao/tls/tls.key"
+            # cert-manager rotates the mounted Secret independently of pod lifetimes.
+            tls_auto_reload = true
             tls_min_version = "tls12"
             telemetry { unauthenticated_metrics_access = true }
           }

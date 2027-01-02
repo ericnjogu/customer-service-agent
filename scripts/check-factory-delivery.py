@@ -79,11 +79,17 @@ for cluster_ui in (False, True):
         assert "location /api/automation/" in gateway["args"][0]
         assert "location / { return 404; }" in gateway["args"][0]
         assert all(mount["name"] != "data" for mount in gateway["volumeMounts"])
-        assert all(
-            env["valueFrom"]["secretKeyRef"]["key"] == "SESSION_API_KEY"
-            for env in automation["env"]
-            if "valueFrom" in env
-        )
+        env = {item["name"]: item for item in automation["env"]}
+        assert env["AUTOMATION_DB_NAME"]["value"] == "openhands_automation"
+        assert env["AUTOMATION_DB_USER"]["value"] == "openhands_automation_runner"
+        assert env["AUTOMATION_DB_SSL_MODE"]["value"] == "require"
+        for name in ("AUTOMATION_DB_PASS", "AUTOMATION_KV_SECRET"):
+            assert env[name]["valueFrom"]["secretKeyRef"] == {
+                "name": "openhands-automation",
+                "key": name,
+            }
+        for name in ("AUTOMATION_LOCAL_API_KEY", "AUTOMATION_AGENT_SERVER_API_KEY"):
+            assert env[name]["valueFrom"]["secretKeyRef"]["key"] == "SESSION_API_KEY"
         ui = deployments["openhands-ui"]["template"]["spec"]
         assert "-factory-ui@sha256:" in ui["containers"][0]["image"]
     (ingress,) = [doc["spec"] for doc in manifests if doc["kind"] == "Ingress"]

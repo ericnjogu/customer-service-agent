@@ -1,4 +1,4 @@
-"""Exercise the locked upstream app using isolated local credentials and SQLite."""
+"""Exercise the locked upstream app using disposable PostgreSQL and a simulated agent."""
 
 import hashlib
 import hmac
@@ -101,6 +101,15 @@ if __name__ == "__main__":
             env = dict(
                 PATH=os.environ["PATH"],
                 HOME=directory,
+                AUTOMATION_DB_HOST="127.0.0.1",
+                AUTOMATION_DB_POOL_SIZE="4",
+                AUTOMATION_DB_MAX_OVERFLOW="2",
+                AUTOMATION_DB_PORT=os.environ.get("PILOT_TEST_PORT", "5432"),
+                AUTOMATION_DB_USER="openhands_automation_runner",
+                AUTOMATION_DB_NAME="openhands_automation",
+                AUTOMATION_DB_PASS=os.environ["PILOT_TEST_PASSWORD"],
+                AUTOMATION_DB_SSL_MODE=os.environ.get("PILOT_TEST_SSL", "disable"),
+                AUTOMATION_KV_SECRET=secrets.token_hex(32),
                 AUTOMATION_DISPATCHER_INTERVAL_SECONDS="1",
                 AUTOMATION_LOCAL_API_KEY=secrets.token_hex(32),
                 AUTOMATION_AGENT_SERVER_API_KEY=secrets.token_hex(32),

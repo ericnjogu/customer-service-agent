@@ -36,6 +36,12 @@ spec:
   egress:
     - to:
         - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: customer-service-production}
+          podSelector:
+            matchLabels: {cnpg.io/cluster: production-postgres}
+      ports: [{protocol: TCP, port: 5432}]
+    - to:
+        - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: kube-system}
           podSelector:
             matchLabels: {k8s-app: kube-dns}
@@ -82,6 +88,18 @@ spec:
             - {name: AUTOMATION_CORS_ORIGINS, value: "http://127.0.0.1:53000,http://localhost:53000"}
             - {name: AUTOMATION_AGENT_SERVER_URL, value: "http://openhands-runtime:8000"}
             - {name: AUTOMATION_SANDBOX_AGENT_SERVER_URL, value: "http://127.0.0.1:8000"}
+            - {name: AUTOMATION_DB_HOST, value: "production-postgres-rw.customer-service-production.svc"}
+            - {name: AUTOMATION_DB_NAME, value: "openhands_automation"}
+            - {name: AUTOMATION_DB_USER, value: "openhands_automation_runner"}
+            - {name: AUTOMATION_DB_SSL_MODE, value: "require"}
+            - {name: AUTOMATION_DB_POOL_SIZE, value: "4"}
+            - {name: AUTOMATION_DB_MAX_OVERFLOW, value: "2"}
+            - name: AUTOMATION_DB_PASS
+              valueFrom:
+                secretKeyRef: {name: openhands-automation, key: AUTOMATION_DB_PASS}
+            - name: AUTOMATION_KV_SECRET
+              valueFrom:
+                secretKeyRef: {name: openhands-automation, key: AUTOMATION_KV_SECRET}
             - name: AUTOMATION_LOCAL_API_KEY
               valueFrom: &key
                 secretKeyRef: {name: {{ .Values.runtime.authSecret }}, key: SESSION_API_KEY}

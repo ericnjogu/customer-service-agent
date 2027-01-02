@@ -8,6 +8,8 @@ rev=$(git rev-parse HEAD)
 sources=('app/*.py' 'web/src/*.js' 'web/src/*.jsx' 'web/src/*.css' 'tests/*.py' 'web/e2e/*.js')
 extras=(AGENTS.md 'docs/engineering/*.md' '.agents/skills/*/SKILL.md' 'factory/*.py' factory/stages.json)
 if [[ ${2:-} == --gitops ]]; then
+  # The separately deployed Automation Server must not invalidate waiting runs.
+  extras+=(':(exclude)factory/automation/**')
   # Ignore unrelated merges so they do not interrupt a waiting Jira run.
   rev=$(git log -1 --format=%H -- "${sources[@]}" "${extras[@]}" factory/pyproject.toml factory/uv.lock)
   git cat-file -e "$rev:factory/launcher.py"

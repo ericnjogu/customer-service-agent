@@ -10,6 +10,16 @@ spec:
     - from:
         - podSelector:
             matchLabels: {app: factory-coordinator}
+{{- if .Values.automation.enabled }}
+        - podSelector:
+            matchLabels: {app: openhands-automation}
+{{- end }}
       ports: [{protocol: TCP, port: 8000}]
   egress:
+{{- if .Values.automation.enabled }}
+    - to:
+        - podSelector:
+            matchLabels: {app: openhands-automation}
+      ports: [{protocol: TCP, port: 8082}]
+{{- end }}
 {{ include "factory.publicHTTPS" . | indent 4 }}

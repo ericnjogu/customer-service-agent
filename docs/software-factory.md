@@ -137,7 +137,7 @@ are reserved for later stages. The automated workflow stops at human approval.
 The `software-factory` namespace has a resource quota and restricted pod policy.
 The runtime has no Kubernetes service-account token, production secrets, host
 mounts, or public ingress. Egress permits DNS and public HTTPS while blocking
-private IPv4 ranges. Validate network isolation after networking changes.
+private IPv4 ranges except for the pilot callback port described below. Validate network isolation after networking changes.
 
 Deploy the encrypted SOPS resource before the chart and wait for its generated
 `openhands-runtime` Secret. Its authentication key protects the agent-server API.
@@ -147,10 +147,11 @@ Do not pass that key in command arguments or commit it unencrypted.
 export KUBECONFIG="$PWD/local-docs/production-kubeconfig"
 kubectl --server=https://127.0.0.1:16443 -n software-factory get pods
 kubectl --server=https://127.0.0.1:16443 -n software-factory \
-  port-forward service/openhands-runtime 18000:8000
+  port-forward service/openhands-automation 18000:8000
 ```
 
-Keep the runtime forward running. Stop any local Canvas container using
+Keep the gateway forward running. Before the pilot rollout or during rollback,
+substitute `service/openhands-runtime` to access the Agent Server alone. Stop any local Canvas container using
 port 53000, then start the private UI forward in another terminal:
 
 ```bash
@@ -165,6 +166,66 @@ forwards bound to localhost. Do not share the API key or include it in a URL.
 The browser stores the backend connection locally, so use a trusted browser
 profile. Do not manually launch work in the factory workspace while a
 coordinator-managed issue is running.
+
+### Private Automation Server pilot
+
+The production overlay adds Automation Server 2.4.0 alongside Canvas 1.60.0
+and Agent Server 1.73.1. The gateway on port 18000 forwards `/api/automation/`
+to Automation Server and other requests, including WebSockets, to Agent Server.
+Both use the same operator session key. Treat access as full runtime access.
+Only the runtime can reach the separate internal callback listener on 8082,
+restricted to POST for run completion and phase changes. Leave Jira pointing
+at the existing signed coordinator endpoint. No Jira, publisher or subscription
+credentials are mounted in the pilot. Keep production automations empty during
+validation. Manual automations bypass the coordinator's spending controls.
+
+Before rollout verify the namespace quota update has reconciled. The combined
+deployment requests 800m CPU and 1920 MiB memory across four pods. Limits total
+4 CPU and 5666 MiB. Keep a single replica with Recreate for the 1 GiB upload
+volume. Back up this volume separately and retain it on rollback. PostgreSQL
+failover alone cannot recover uploaded files after local node loss.
+
+#### Automation database setup before merge
+
+Use the existing production PostgreSQL cluster. The Jira coordinator keeps its
+own database and credentials. Confirm available connections (four pooled plus
+two overflow and a migration connection) and verify cluster backup coverage.
+Create the following resources once using an administrator connection to
+`postgres`. Run each SQL statement separately with auto-commit enabled.
+
+```sql
+CREATE ROLE openhands_automation_runner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+CREATE DATABASE openhands_automation OWNER openhands_automation_runner;
+REVOKE ALL ON DATABASE openhands_automation FROM PUBLIC;
+```
+
+Set the role password with `\password openhands_automation_runner` in psql,
+using the raw `AUTOMATION_DB_PASS` stored in the operator-managed
+[factory SOPS file](../gitops/production/secrets/README.md). Verify the role
+cannot read application or coordinator tables. Provision the
+`openhands-automation` Secret in `software-factory` before deploying the chart.
+The service connects over TLS and applies upstream Alembic migrations on
+startup. It cannot create databases. Preserve `AUTOMATION_KV_SECRET` with
+the encrypted backup and restore it alongside the database and upload files.
+The pilot starts with an empty database. No SQLite data is imported.
+
+#### Validation
+
+The software-factory CI job creates a disposable database and role alongside
+the coordinator test database. To repeat locally use a fresh disposable
+PostgreSQL instance with the same SQL above and a throwaway password. Set
+`PILOT_TEST_PASSWORD` and `PILOT_TEST_PORT` (defaults to 5432). Use
+`PILOT_TEST_SSL=require` for a TLS-enabled test instance. Run
+`uv run --locked --project factory/automation python factory/automation/smoke.py`.
+This creates a persistent synthetic webhook and checks access, scheduling,
+authenticated completion with a simulated agent and restart deduplication
+without inference. After deployment verify
+`curl -fsS http://127.0.0.1:18000/api/automation/ready`, then open Automate in
+Canvas and verify the Dashboard, Events and Templates load with the existing
+backend. Verify a synthetic event through completion in an isolated runtime
+before enabling Jira routing. Never send raw Jira payloads directly to a prompt.
+Roll back by setting `automation.enabled: false` and using the direct runtime forward.
+The coordinator and its PostgreSQL checkpoints remain authoritative.
 
 Pause job execution while continuing to accept signed deliveries by setting `coordinator.active: false` in the
 production values. To stop the runtime too, set `runtime.replicas: 0` after

@@ -27,6 +27,19 @@ The `ghcr-pull` template copies the production registry pull credential for the
 private UI image. It is an image-pull Secret, never mounted into a container.
 Rotate both encrypted copies when the registry credential changes.
 
+The `openhands-automation` Secret has two independent stringData entries:
+
+- `AUTOMATION_DB_PASS` holds the raw password for `openhands_automation_runner`.
+  The server encodes it when constructing the connection URL. Coordinate rotation
+  with PostgreSQL and restart the Automation deployment.
+- `AUTOMATION_KV_SECRET` holds a stable random 32-byte key encoded as 64 hex
+  characters. Keep it with the encrypted backups. Replacing it can make stored
+  data unreadable.
+
+See [Automation database setup](../../../docs/software-factory.md#automation-database-setup-before-merge)
+before enabling the pilot. Restart both the runtime and Automation Server when
+rotating their shared session key.
+
 The coordinator uses `factory-jira-reporter` with `JIRA_OAUTH_CLIENT_ID`,
 `JIRA_OAUTH_CLIENT_SECRET`, `JIRA_CLOUD_ID` and `JIRA_FACTORY_ACCOUNT_ID`.
 The Jira site is `https://ristoh.atlassian.net` and the project is SCRUM.

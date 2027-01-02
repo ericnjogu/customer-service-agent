@@ -32,6 +32,22 @@ jobs:
       - run: uv run --project factory ruff check factory
       - run: uv run --project factory pytest -c factory/pyproject.toml factory/tests -q
       - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+      - name: Verify native Automation event scheduling across restarts
+        run: |
+          docker exec -i "${{ job.services.postgres.id }}" psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE openhands_automation_runner LOGIN PASSWORD 'test/:@%#pass' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+          CREATE DATABASE openhands_automation OWNER openhands_automation_runner;
+          REVOKE ALL ON DATABASE openhands_automation FROM PUBLIC;
+          SQL
+          docker build -t factory-automation:test factory/automation
+          docker run --rm --read-only --network container:${{ job.services.postgres.id }} \
+            -e PILOT_TEST_PASSWORD='test/:@%#pass' --tmpfs /tmp:rw,size=256m --memory=1536m \
+            --entrypoint /opt/automation/.venv/bin/python factory-automation:test smoke.py
+          db="${{ job.services.postgres.id }}"
+          test "$(docker exec "$db" psql -U postgres -d openhands_automation -Atc \
+            'SELECT status FROM automation_runs')" = COMPLETED
+          test "$(docker exec "$db" psql -U postgres -d software_factory -Atc \
+            "SELECT to_regclass('automation_runs') IS NULL")" = t
       - run: helm lint helm/software-factory
       - name: Validate factory production delivery
         run: |

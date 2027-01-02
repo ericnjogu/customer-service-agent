@@ -1,0 +1,174 @@
+{{- if .Values.automation.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: openhands-automation
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openhands-automation
+spec:
+  selector: {app: openhands-automation}
+  ports:
+    - {name: http, port: 8000, targetPort: gateway}
+    - {name: callback, port: 8082, targetPort: 8082}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openhands-automation
+spec:
+  podSelector:
+    matchLabels: {app: openhands-automation}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: openhands-runtime}
+      ports: [{protocol: TCP, port: 8082}]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: customer-service-production}
+          podSelector:
+            matchLabels: {cnpg.io/cluster: production-postgres}
+      ports: [{protocol: TCP, port: 5432}]
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to:
+        - podSelector:
+            matchLabels: {app: openhands-runtime}
+      ports: [{protocol: TCP, port: 8000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openhands-automation
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: openhands-automation}
+  template:
+    metadata:
+      labels: {app: openhands-automation}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      imagePullSecrets: [{name: ghcr-pull}]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: automation
+          image: {{ required "Set automation.image" .Values.automation.image | quote }}
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 200m, memory: 512Mi}
+            limits: {cpu: 900m, memory: 1536Mi}
+          env:
+            - {name: AUTOMATION_BASE_URL, value: "http://openhands-automation:8082"}
+            - {name: AUTOMATION_CORS_ORIGINS, value: "http://127.0.0.1:53000,http://localhost:53000"}
+            - {name: AUTOMATION_AGENT_SERVER_URL, value: "http://openhands-runtime:8000"}
+            - {name: AUTOMATION_SANDBOX_AGENT_SERVER_URL, value: "http://127.0.0.1:8000"}
+            - {name: AUTOMATION_DB_HOST, value: "production-postgres-rw.customer-service-production.svc"}
+            - {name: AUTOMATION_DB_NAME, value: "openhands_automation"}
+            - {name: AUTOMATION_DB_USER, value: "openhands_automation_runner"}
+            - {name: AUTOMATION_DB_SSL_MODE, value: "require"}
+            - {name: AUTOMATION_DB_POOL_SIZE, value: "4"}
+            - {name: AUTOMATION_DB_MAX_OVERFLOW, value: "2"}
+            - name: AUTOMATION_DB_PASS
+              valueFrom:
+                secretKeyRef: {name: openhands-automation, key: AUTOMATION_DB_PASS}
+            - name: AUTOMATION_KV_SECRET
+              valueFrom:
+                secretKeyRef: {name: openhands-automation, key: AUTOMATION_KV_SECRET}
+            - name: AUTOMATION_LOCAL_API_KEY
+              valueFrom: &key
+                secretKeyRef: {name: {{ .Values.runtime.authSecret }}, key: SESSION_API_KEY}
+            - name: AUTOMATION_AGENT_SERVER_API_KEY
+              valueFrom: *key
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: temp, mountPath: /tmp}
+          startupProbe:
+            httpGet: {path: /api/automation/ready, port: 8080}
+            failureThreshold: 40
+            periodSeconds: 5
+          readinessProbe:
+            httpGet: {path: /api/automation/ready, port: 8080}
+          livenessProbe:
+            httpGet: {path: /api/automation/health, port: 8080}
+            failureThreshold: 6
+        - name: gateway
+          image: {{ .Values.automation.gatewayImage | quote }}
+          securityContext: *restricted
+          resources:
+            requests: {cpu: 25m, memory: 64Mi}
+            limits: {cpu: 100m, memory: 128Mi}
+          ports: [{name: gateway, containerPort: 8080}]
+          volumeMounts: [{name: gateway-temp, mountPath: /tmp}]
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              cat >/tmp/nginx.conf <<'CONFIG'
+              worker_processes 1;
+              pid /tmp/nginx.pid;
+              error_log stderr warn;
+              events {}
+              http {
+                access_log off;
+                client_body_temp_path /tmp/body;
+                proxy_temp_path /tmp/proxy;
+                fastcgi_temp_path /tmp/fastcgi;
+                uwsgi_temp_path /tmp/uwsgi;
+                scgi_temp_path /tmp/scgi;
+                map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+                server {
+                  listen 8082;
+                  location ~ ^/api/automation/v1/runs/[0-9a-f-]+/(complete|phase)$ {
+                    limit_except POST { deny all; }
+                    proxy_pass http://127.0.0.1:18001;
+                  }
+                  location / { return 404; }
+                }
+                server {
+                  listen 8080;
+                  client_max_body_size 32m;
+                  proxy_http_version 1.1;
+                  proxy_set_header Upgrade $http_upgrade;
+                  proxy_set_header Connection $connection_upgrade;
+                  proxy_set_header Host $http_host;
+                  proxy_read_timeout 3600s;
+                  proxy_buffering off;
+                  location /api/automation/ { proxy_pass http://127.0.0.1:18001; }
+                  location / { proxy_pass http://openhands-runtime:8000; }
+                }
+              }
+              CONFIG
+              exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: openhands-automation}
+        - name: temp
+          emptyDir: {sizeLimit: 256Mi}
+        - name: gateway-temp
+          emptyDir: {sizeLimit: 64Mi}
+{{- end }}

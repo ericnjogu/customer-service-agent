@@ -50,7 +50,11 @@ for filename in source["helm"]["valueFiles"]:
     cmd.extend(["-f", str(chart / filename)])
 
 for cluster_ui in (False, True):
-    overrides = [] if cluster_ui else ["--set", "ui.enabled=false,reviewer.cpuLimit=1"]
+    overrides = (
+        []
+        if cluster_ui
+        else ["--set", "ui.enabled=false,automation.enabled=false,reviewer.cpuLimit=1"]
+    )
     manifests = list(yaml.safe_load_all(subprocess.check_output(cmd + overrides)))
     deployments = {
         doc["metadata"]["name"]: doc["spec"] for doc in manifests if doc["kind"] == "Deployment"
@@ -67,7 +71,25 @@ for cluster_ui in (False, True):
     assert all(mount["name"] != "bundle" for mount in runtime["volumeMounts"])
     expected = {"codex-reviewer", "openhands-runtime"}
     if cluster_ui:
-        expected.add("openhands-ui")
+        expected.update(("openhands-ui", "openhands-automation"))
+        pilot = deployments["openhands-automation"]["template"]["spec"]
+        assert pilot["automountServiceAccountToken"] is False
+        automation, gateway = pilot["containers"]
+        assert "-factory-automation@sha256:" in automation["image"]
+        assert "location /api/automation/" in gateway["args"][0]
+        assert "location / { return 404; }" in gateway["args"][0]
+        assert all(mount["name"] != "data" for mount in gateway["volumeMounts"])
+        env = {item["name"]: item for item in automation["env"]}
+        assert env["AUTOMATION_DB_NAME"]["value"] == "openhands_automation"
+        assert env["AUTOMATION_DB_USER"]["value"] == "openhands_automation_runner"
+        assert env["AUTOMATION_DB_SSL_MODE"]["value"] == "require"
+        for name in ("AUTOMATION_DB_PASS", "AUTOMATION_KV_SECRET"):
+            assert env[name]["valueFrom"]["secretKeyRef"] == {
+                "name": "openhands-automation",
+                "key": name,
+            }
+        for name in ("AUTOMATION_LOCAL_API_KEY", "AUTOMATION_AGENT_SERVER_API_KEY"):
+            assert env[name]["valueFrom"]["secretKeyRef"]["key"] == "SESSION_API_KEY"
         ui = deployments["openhands-ui"]["template"]["spec"]
         assert "-factory-ui@sha256:" in ui["containers"][0]["image"]
     (ingress,) = [doc["spec"] for doc in manifests if doc["kind"] == "Ingress"]
@@ -101,6 +123,7 @@ for cluster_ui in (False, True):
     )
     archive = base64.b64decode(bundle["binaryData"]["source.tar.gz"])
     with tarfile.open(fileobj=io.BytesIO(archive)) as files:
+        assert not any(name.startswith("factory/automation/") for name in files.getnames())
         assert {
             "factory/jira_events.py",
             "factory/launcher.py",
@@ -119,6 +142,13 @@ for cluster_ui in (False, True):
             "factory/stages.json",
             "AGENTS.md",
         } <= set(files.getnames())
+    assert len(deployments) <= int(quota["pods"])
+    storage = sum(
+        quantity(doc["spec"]["resources"]["requests"]["storage"])
+        for doc in manifests
+        if doc["kind"] == "PersistentVolumeClaim"
+    )
+    assert storage <= quantity(quota["requests.storage"])
     for key in ("requests.cpu", "requests.memory", "limits.cpu", "limits.memory"):
         scope, resource = key.split(".")
         total = 0

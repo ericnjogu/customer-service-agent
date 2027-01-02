@@ -28,3 +28,7 @@ coordinator:
   manageBundle: false
   bundle: factory-bundle
   approver: "712020:8b5178b3-ec3d-455e-8d37-d9df7925925e"
+automation:
+  enabled: false
+  image: ""
+  gatewayImage: nginx:1.30.6-alpine-otel@sha256:53cf1f780c33f6e599e9a001e9425fc6ba33e513c31855e3448f75613e95656f

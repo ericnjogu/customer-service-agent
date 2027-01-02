@@ -117,6 +117,7 @@ for cluster_ui in (False, True):
     )
     archive = base64.b64decode(bundle["binaryData"]["source.tar.gz"])
     with tarfile.open(fileobj=io.BytesIO(archive)) as files:
+        assert not any(name.startswith("factory/automation/") for name in files.getnames())
         assert {
             "factory/jira_events.py",
             "factory/launcher.py",

@@ -8,3 +8,6 @@ coordinator:
   webhookHost: factory.ristoh.co.ke
   manageBundle: true
   bundle: factory-bundle-gitops
+automation:
+  enabled: true
+  image: ghcr.io/ericnjogu/customer-service-agent-factory-automation@sha256:0000000000000000000000000000000000000000000000000000000000000000

@@ -50,7 +50,11 @@ for filename in source["helm"]["valueFiles"]:
     cmd.extend(["-f", str(chart / filename)])
 
 for cluster_ui in (False, True):
-    overrides = [] if cluster_ui else ["--set", "ui.enabled=false,reviewer.cpuLimit=1"]
+    overrides = (
+        []
+        if cluster_ui
+        else ["--set", "ui.enabled=false,automation.enabled=false,reviewer.cpuLimit=1"]
+    )
     manifests = list(yaml.safe_load_all(subprocess.check_output(cmd + overrides)))
     deployments = {
         doc["metadata"]["name"]: doc["spec"] for doc in manifests if doc["kind"] == "Deployment"
@@ -67,7 +71,19 @@ for cluster_ui in (False, True):
     assert all(mount["name"] != "bundle" for mount in runtime["volumeMounts"])
     expected = {"codex-reviewer", "openhands-runtime"}
     if cluster_ui:
-        expected.add("openhands-ui")
+        expected.update(("openhands-ui", "openhands-automation"))
+        pilot = deployments["openhands-automation"]["template"]["spec"]
+        assert pilot["automountServiceAccountToken"] is False
+        automation, gateway = pilot["containers"]
+        assert "-factory-automation@sha256:" in automation["image"]
+        assert "location /api/automation/" in gateway["args"][0]
+        assert "location / { return 404; }" in gateway["args"][0]
+        assert all(mount["name"] != "data" for mount in gateway["volumeMounts"])
+        assert all(
+            env["valueFrom"]["secretKeyRef"]["key"] == "SESSION_API_KEY"
+            for env in automation["env"]
+            if "valueFrom" in env
+        )
         ui = deployments["openhands-ui"]["template"]["spec"]
         assert "-factory-ui@sha256:" in ui["containers"][0]["image"]
     (ingress,) = [doc["spec"] for doc in manifests if doc["kind"] == "Ingress"]
@@ -119,6 +135,13 @@ for cluster_ui in (False, True):
             "factory/stages.json",
             "AGENTS.md",
         } <= set(files.getnames())
+    assert len(deployments) <= int(quota["pods"])
+    storage = sum(
+        quantity(doc["spec"]["resources"]["requests"]["storage"])
+        for doc in manifests
+        if doc["kind"] == "PersistentVolumeClaim"
+    )
+    assert storage <= quantity(quota["requests.storage"])
     for key in ("requests.cpu", "requests.memory", "limits.cpu", "limits.memory"):
         scope, resource = key.split(".")
         total = 0

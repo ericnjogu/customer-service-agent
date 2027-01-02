@@ -1,0 +1,10 @@
+[project]
+name = "ristoh-automation-server"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["openhands-automation==2.4.0", "uvicorn>=0.35,<1"]
+
+[tool.uv]
+# Optional Laminar telemetry pulls in vulnerable orjson (GHSA-x24x-6cph-g679).
+# The server runs without Laminar integrations.
+exclude-dependencies = ["lmnr"]

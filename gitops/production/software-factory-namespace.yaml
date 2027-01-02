@@ -19,7 +19,7 @@ spec:
   hard:
     requests.cpu: "1"
     requests.memory: 2Gi
-    limits.cpu: "3"
-    limits.memory: 4Gi
-    requests.storage: 10Gi
+    limits.cpu: "4"
+    limits.memory: 6Gi
+    requests.storage: 11Gi
     pods: "4"

@@ -32,6 +32,11 @@ jobs:
       - run: uv run --project factory ruff check factory
       - run: uv run --project factory pytest -c factory/pyproject.toml factory/tests -q
       - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+      - name: Verify native Automation event scheduling across restarts
+        run: |
+          docker build -t factory-automation:test factory/automation
+          docker run --rm --read-only --network none --tmpfs /tmp:rw,size=256m --memory=1536m \
+            --entrypoint /opt/automation/.venv/bin/python factory-automation:test smoke.py
       - run: helm lint helm/software-factory
       - name: Validate factory production delivery
         run: |

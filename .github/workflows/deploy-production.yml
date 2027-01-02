@@ -15,6 +15,7 @@ concurrency:
 
 env:
   APP_IMAGE: ghcr.io/${{ github.repository }}
+  FACTORY_AUTOMATION_IMAGE: ghcr.io/${{ github.repository }}-factory-automation
   FACTORY_UI_IMAGE: ghcr.io/${{ github.repository }}-factory-ui
   WEB_IMAGE: ghcr.io/${{ github.repository }}-web
 
@@ -65,12 +66,22 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ${{ env.FACTORY_UI_IMAGE }}:${{ github.sha }}
+      - name: Build and push Automation Server
+        id: factory-automation
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6
+        with:
+          context: factory/automation
+          file: factory/automation/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.FACTORY_AUTOMATION_IMAGE }}:${{ github.sha }}
       - uses: astral-sh/setup-uv@b75a909f75acd358c2196fb9a5f1299a9a8868a4 # v6
       - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
       - name: Prepare factory snapshot before switching branches
         run: bash scripts/factory-bundle.sh "$RUNNER_TEMP/factory-bundle" --gitops
       - name: Rebuild immutable production delivery branch
         env:
+          FACTORY_AUTOMATION_DIGEST: ${{ steps.factory-automation.outputs.digest }}
           FACTORY_UI_DIGEST: ${{ steps.factory-ui.outputs.digest }}
           APP_DIGEST: ${{ steps.app.outputs.digest }}
           WEB_DIGEST: ${{ steps.web.outputs.digest }}
@@ -94,10 +105,14 @@ jobs:
           path.write_text(value)
           import re
           ui = Path("helm/software-factory/values-production.yaml")
-          digest = os.environ["FACTORY_UI_DIGEST"]
-          if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest) or ui.read_text().count(zeros) != 1:
-              raise SystemExit("Invalid Canvas digest or placeholder")
-          ui.write_text(ui.read_text().replace(zeros, digest))
+          values = ui.read_text()
+          for component in ("ui", "automation"):
+              digest = os.environ[f"FACTORY_{component.upper()}_DIGEST"]
+              prefix = f"-factory-{component}@"
+              if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest) or values.count(prefix + zeros) != 1:
+                  raise SystemExit(f"Invalid {component} digest or placeholder")
+              values = values.replace(prefix + zeros, prefix + digest)
+          ui.write_text(values)
           PY
           chart=helm/software-factory
           cp -R "$RUNNER_TEMP/factory-bundle" "$chart/files/bundle"

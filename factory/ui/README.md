@@ -15,7 +15,7 @@ dependencies are pruned from the runtime image. The build receives no credential
 
 The image starts only the upstream frontend. It does not start agent execution
 or OpenHands automation locally. Use a private browser origin, add the separately
-forwarded runtime as a backend, and enter its session key in the UI. Do not mount
+forwarded Automation gateway (or direct runtime without Automate) as a backend, and enter its session key in the UI. Do not mount
 Jira, GitHub, OpenRouter or production application credentials into this image.
 
 To update, fetch the new version's source, review the dependency changes, rebuild

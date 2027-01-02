@@ -137,7 +137,7 @@ are reserved for later stages. The automated workflow stops at human approval.
 The `software-factory` namespace has a resource quota and restricted pod policy.
 The runtime has no Kubernetes service-account token, production secrets, host
 mounts, or public ingress. Egress permits DNS and public HTTPS while blocking
-private IPv4 ranges. Validate network isolation after networking changes.
+private IPv4 ranges except for the pilot callback port described below. Validate network isolation after networking changes.
 
 Deploy the encrypted SOPS resource before the chart and wait for its generated
 `openhands-runtime` Secret. Its authentication key protects the agent-server API.
@@ -147,10 +147,11 @@ Do not pass that key in command arguments or commit it unencrypted.
 export KUBECONFIG="$PWD/local-docs/production-kubeconfig"
 kubectl --server=https://127.0.0.1:16443 -n software-factory get pods
 kubectl --server=https://127.0.0.1:16443 -n software-factory \
-  port-forward service/openhands-runtime 18000:8000
+  port-forward service/openhands-automation 18000:8000
 ```
 
-Keep the runtime forward running. Stop any local Canvas container using
+Keep the gateway forward running. Before the pilot rollout or during rollback,
+substitute `service/openhands-runtime` to access the Agent Server alone. Stop any local Canvas container using
 port 53000, then start the private UI forward in another terminal:
 
 ```bash
@@ -165,6 +166,35 @@ forwards bound to localhost. Do not share the API key or include it in a URL.
 The browser stores the backend connection locally, so use a trusted browser
 profile. Do not manually launch work in the factory workspace while a
 coordinator-managed issue is running.
+
+### Private Automation Server pilot
+
+The production overlay adds Automation Server 2.4.0 alongside Canvas 1.60.0
+and Agent Server 1.73.1. The gateway on port 18000 forwards `/api/automation/`
+to Automation Server and other requests, including WebSockets, to Agent Server.
+Both use the same operator session key. Treat access as full runtime access.
+Only the runtime can reach the separate internal callback listener on 8082,
+restricted to POST for run completion and phase changes. Leave Jira pointing
+at the existing signed coordinator endpoint. No Jira, publisher or subscription
+credentials are mounted in the pilot. Keep production automations empty during
+validation. Manual automations bypass the coordinator's spending controls.
+
+Before rollout verify the namespace quota update has reconciled. The combined
+deployment requests 800m CPU and 1920 MiB memory across four pods. Limits total
+4 CPU and 5666 MiB. The extra 1 GiB claim stores SQLite, automation uploads and
+the signing key. Keep one writer with Recreate. Back up the entire claim with
+the writer stopped. Restore the key and data together. The chart retains the
+claim on rollback. This pilot has no failover across local-volume node loss.
+
+Run `uv run --locked --project factory/automation python factory/automation/smoke.py`
+for a synthetic signed event with a simulated Agent Server. It checks access,
+scheduling, authenticated completion and restart deduplication without inference. After deployment verify
+`curl -fsS http://127.0.0.1:18000/api/automation/ready`, then open Automate in
+Canvas and verify the Dashboard, Events and Templates load with the existing
+backend. Verify a synthetic event through completion in an isolated runtime
+before enabling Jira routing. Never send raw Jira payloads directly to a prompt.
+Roll back by setting `automation.enabled: false` and using the direct runtime forward.
+The coordinator and its PostgreSQL checkpoints remain authoritative.
 
 Pause job execution while continuing to accept signed deliveries by setting `coordinator.active: false` in the
 production values. To stop the runtime too, set `runtime.replicas: 0` after
